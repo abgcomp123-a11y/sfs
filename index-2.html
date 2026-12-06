@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Spaceflight Simulator 2.5D</title>
+<meta name="description" content="3D Three.js Spaceflight Simulator with 2.5D orbital mechanics, spaceplanes, aerodynamics, and interplanetary navigation.">
+<meta property="og:title" content="Spaceflight Simulator 2.5D">
+<meta property="og:description" content="3D Three.js Spaceflight Simulator with 2.5D orbital mechanics, spaceplanes, aerodynamics, and interplanetary navigation.">
+<meta property="og:type" content="website">
+<style>
+  :root {
+    --bg: #050811;
+    --panel: rgba(11, 17, 30, 0.94);
+    --border: rgba(110, 150, 220, 0.28);
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --warn: #f59e0b;
+    --danger: #dc2626;
+    --ok: #16a34a;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 12px;
+  }
+  #gameCanvas { display: none !important; pointer-events: none !important; }
+  #webglCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: auto; display: block; cursor: crosshair; }
+  #mapLabelsLayer {
+    position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 5;
+  }
+  .map-label {
+    position: absolute; transform: translate(8px, -50%);
+    font-size: 11px; font-weight: 600; color: #cbd5e1;
+    text-shadow: 0 1px 4px rgba(0,0,0,0.95);
+    white-space: nowrap;
+  }
+  .hud-layer { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  .hud-layer > * { pointer-events: auto; }
+  .hidden { display: none !important; }
+  button {
+    background: rgba(30, 41, 59, 0.94); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 5px 8px; font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+    white-space: nowrap;
+  }
+  button:hover { background: rgba(51, 65, 85, 0.98); border-color: var(--accent); }
+  button.active { background: var(--accent); border-color: var(--accent-hover); color: #fff; }
+  button.primary { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+  button.primary:hover { background: #2563eb; }
+  button.success { background: var(--ok); border-color: #22c55e; color: #fff; }
+  button.success:hover { background: #15803d; }
+  button.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+  button.danger:hover { background: #b91c1c; }
+  button.danger.active { background: #ef4444; border-color: #fca5a5; box-shadow: 0 0 10px rgba(239, 68, 68, 0.6); }
+  select {
+    background: #0f172a; color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 3px 6px; font-size: 11px;
+  }
+
+  #buildTopBar {
+    position: fixed; top: 0; left: 0; right: 0; height: 50px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 8px;
+  }
+  .vab-brand { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: #93c5fd; white-space: nowrap; }
+  .vab-top-actions { display: flex; align-items: center; gap: 6px; }
+  #craftStats { font-size: 11px; color: #cbd5e1; display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+
+  #buildSidebar {
+    position: fixed; left: 0; top: 50px; bottom: 0; width: 248px; right: auto;
+    background: var(--panel);
+    border-right: 1px solid var(--border); display: flex; flex-direction: column;
+  }
+  .build-controls {
+    padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
+    border-bottom: 1px solid var(--border);
+  }
+  .build-controls .full { grid-column: 1 / -1; }
+  #partPalette {
+    flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .cat-title {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.9px;
+    color: var(--muted); margin-bottom: 4px; border-bottom: 1px solid rgba(148,163,184,0.15); padding-bottom: 2px;
+  }
+  .part-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .part-btn {
+    display: flex; flex-direction: column; align-items: flex-start; text-align: left;
+    padding: 5px 6px; gap: 2px; background: rgba(15, 23, 42, 0.9); white-space: normal;
+  }
+  .part-btn .pname { font-size: 10.5px; font-weight: 600; color: #f1f5f9; }
+  .part-btn .pmeta { font-size: 9px; color: var(--muted); }
+  .build-footer {
+    padding: 8px; border-top: 1px solid var(--border); background: rgba(9, 14, 24, 0.95);
+  }
+
+  #stagingPanel {
+    position: fixed; right: 0; top: 50px; bottom: 0; width: 220px; left: auto;
+    background: var(--panel);
+    border-left: 1px solid var(--border); display: flex; flex-direction: column;
+    pointer-events: auto; z-index: 12;
+  }
+  .panel-hdr {
+    padding: 8px 10px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; font-weight: 700; color: #93c5fd;
+  }
+  #stageList {
+    flex: 1; padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  }
+  .stage-card {
+    background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border);
+    border-radius: 4px; padding: 6px;
+  }
+  .stage-card.active-stage { border-color: var(--ok); box-shadow: 0 0 8px rgba(22, 163, 74, 0.35); }
+  .stage-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; font-weight: 700; margin-bottom: 4px; color: #e2e8f0;
+  }
+  .stage-items { display: flex; flex-wrap: wrap; gap: 4px; }
+  .stage-chip {
+    font-size: 9px; background: rgba(59, 130, 246, 0.22); border: 1px solid rgba(59,130,246,0.45);
+    border-radius: 3px; padding: 2px 5px; cursor: pointer;
+  }
+
+  #flightTopBar {
+    position: fixed; top: 66px; left: 12px; right: auto; max-width: calc(100vw - 246px);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+  }
+  .bar-group {
+    display: flex; align-items: center; gap: 4px;
+    padding-right: 8px; border-right: 1px solid var(--border);
+  }
+  .bar-group:last-child { border-right: none; padding-right: 0; }
+  #warpLabel { min-width: 50px; text-align: center; font-weight: 700; color: var(--warn); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+  #transferBox {
+    display: flex; align-items: center; gap: 9px; margin-left: 4px;
+    background: rgba(15, 23, 42, 0.94); border: 1px solid var(--border);
+    border-radius: 4px; padding: 3px 8px; font-size: 10px;
+  }
+  .tw-stat { display: flex; flex-direction: column; line-height: 1.2; }
+  .tw-lbl { color: var(--muted); font-size: 8.5px; text-transform: uppercase; }
+  .tw-val { color: #93c5fd; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  #throttlePanel {
+    position: fixed; left: 12px; top: 56%; transform: translateY(-50%);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px; display: flex; align-items: center; gap: 10px;
+  }
+  .thr-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  #throttlePct { font-size: 12px; font-weight: 700; color: #f8fafc; font-variant-numeric: tabular-nums; }
+  #throttleTrack {
+    position: relative; width: 26px; height: 195px;
+    background: #0f172a; border: 1px solid var(--border); border-radius: 4px;
+    cursor: ns-resize; overflow: hidden;
+  }
+  #throttleFill {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 0%;
+    background: linear-gradient(to top, #f97316, #facc15); pointer-events: none;
+  }
+  #throttleKnob {
+    position: absolute; left: -2px; right: -2px; height: 8px; bottom: 0%;
+    background: #e2e8f0; border-radius: 2px; transform: translateY(50%); pointer-events: none;
+  }
+  .flight-action-col { display: flex; flex-direction: column; gap: 10px; width: 122px; }
+  #btnEngineToggle {
+    padding: 12px 8px; font-size: 11px; font-weight: 800; letter-spacing: 0.4px;
+    border-width: 2px; text-align: center;
+  }
+  #btnEngineToggle.eng-off { background: #991b1b; border-color: #ef4444; color: #fff; }
+  #btnEngineToggle.eng-on { background: #15803d; border-color: #22c55e; color: #fff; box-shadow: 0 0 12px rgba(34, 197, 94, 0.45); }
+  #stageLaunchBtn {
+    padding: 14px 8px; font-size: 12px; font-weight: 800; letter-spacing: 0.5px;
+    background: #1d4ed8; border: 2px solid #60a5fa; color: #fff;
+  }
+  #stageLaunchBtn:hover { background: #2563eb; }
+
+  #telemetryBar {
+    position: fixed; top: 12px; left: 12px; z-index: 12;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    padding: 7px 12px; display: flex; gap: 14px; font-size: 11px;
+  }
+  .tel-item { display: flex; flex-direction: column; }
+  .tel-k { font-size: 9px; color: var(--muted); text-transform: uppercase; }
+  .tel-v { font-weight: 700; font-variant-numeric: tabular-nums; }
+  #flightControlsHint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 12px; font-size: 10px; color: var(--muted);
+    white-space: nowrap; max-width: calc(100vw - 260px); overflow: hidden; text-overflow: ellipsis;
+  }
+  #camOrbitWidget {
+    position: fixed; bottom: 56px; right: 234px; z-index: 15; pointer-events: auto;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px; display: grid; grid-template-columns: repeat(3, 28px); gap: 3px;
+    align-items: center; justify-items: center;
+  }
+  #camOrbitWidget .cam-lbl {
+    font-size: 9px; font-weight: 700; color: var(--muted); letter-spacing: 0.4px;
+  }
+  #camOrbitWidget button {
+    width: 28px; height: 24px; padding: 0; font-size: 11px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #toastMsg {
+    position: fixed; top: 122px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.96); border: 1px solid var(--accent);
+    border-radius: 5px; padding: 6px 14px; font-size: 12px; font-weight: 600;
+    pointer-events: none; opacity: 0; transition: opacity 0.25s; z-index: 50;
+  }
+  #toastMsg.show { opacity: 1; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="mapLabelsLayer" class="hidden"></div>
+
+<div id="buildHud" class="hud-layer">
+  <header id="buildTopBar">
+    <div class="vab-brand">
+      <span>VEHICLE ASSEMBLY BUILDING 3D</span>
+      <span id="buildModeBadge" style="font-size:10px;color:#22c55e;">READY</span>
+    </div>
+    <div id="craftStats">
+      <span id="statMass">Mass: 0.0 t</span>
+      <span id="statTwr">TWR: 0.00</span>
+      <span id="statParts">Parts: 0</span>
+    </div>
+    <div class="vab-top-actions">
+      <button id="btnPresetMoon">Preset: Moon Rocket</button>
+      <button id="btnPresetMars">Preset: Mars Rover</button>
+      <button id="btnPresetShuttle">Preset: Orbital Spaceplane</button>
+      <button id="btnLaunchOrbit" class="primary" style="padding:7px 12px;font-size:12px;" title="Launch straight into 50 km circular Earth orbit for testing">ORBIT (TEST)</button>
+      <button id="btnLaunchRunway" class="primary" style="padding:7px 14px;font-size:12px;" title="Spawn horizontally on the 1,400 m Earth runway with landing gear extended">RUNWAY</button>
+      <button id="btnLaunch" class="success" style="padding:7px 18px;font-size:12px;">LAUNCH</button>
+    </div>
+  </header>
+
+  <aside id="buildSidebar">
+    <div class="build-controls">
+      <button id="btnSymmetry" title="Cycle Symmetry: OFF / 2x / 4x">Symmetry: OFF</button>
+      <button id="btnClearCraft" class="danger">Clear</button>
+      <button id="btnDeleteMode" class="danger full">Delete Part (X)</button>
+    </div>
+    <div id="partPalette"></div>
+    <div class="build-footer" style="font-size:10px;color:var(--muted);text-align:center;">
+      L-Click: Place/Drag | Shift+L: 3D Orbit | R/M-Drag or WASD: Pan | Scroll: Zoom
+    </div>
+  </aside>
+</div>
+
+<div id="camOrbitWidget" title="3D Camera Orbit">
+  <span></span>
+  <button id="btnCamUp" title="Orbit Up">&#9650;</button>
+  <span></span>
+  <button id="btnCamLeft" title="Orbit Left">&#9664;</button>
+  <span class="cam-lbl">3D</span>
+  <button id="btnCamRight" title="Orbit Right">&#9654;</button>
+  <span></span>
+  <button id="btnCamDown" title="Orbit Down">&#9660;</button>
+  <span></span>
+</div>
+
+<aside id="stagingPanel">
+  <div class="panel-hdr">
+    <span>STAGING STACK</span>
+    <button id="btnAddStage" style="padding:2px 6px;font-size:10px;">+ Stage</button>
+  </div>
+  <div id="stageList"></div>
+</aside>
+
+<div id="flightHud" class="hud-layer hidden">
+  <div id="flightTopBar">
+    <div class="bar-group">
+      <button id="btnRevert30">Revert 30s</button>
+      <button id="btnRevert3m">Revert 3min</button>
+      <button id="btnRevertLaunch">Revert Launch</button>
+      <button id="btnCheatOrbit" class="primary" title="Put active ship straight into circular orbit for testing">To Orbit</button>
+      <button id="btnBuildMode" class="primary">Build Mode</button>
+    </div>
+    <div class="bar-group">
+      <button id="btnOrbitMap">Orbit Map (M)</button>
+      <button id="btnWarpDown">&laquo;</button>
+      <span id="warpLabel">1&times;</span>
+      <button id="btnWarpUp">&raquo;</button>
+    </div>
+    <div id="transferBox">
+      <div class="tw-stat">
+        <span class="tw-lbl">Target</span>
+        <select id="twTarget"></select>
+      </div>
+      <div class="tw-stat">
+        <span class="tw-lbl">Burn</span>
+        <span class="tw-val" id="twBurn">--</span>
+      </div>
+      <div class="tw-stat">
+        <span class="tw-lbl">&Delta;v Needed</span>
+        <span class="tw-val" id="twDv">-- m/s</span>
+      </div>
+      <div class="tw-stat">
+        <span class="tw-lbl">Window In</span>
+        <span class="tw-val" id="twWinIn">--</span>
+      </div>
+      <div class="tw-stat">
+        <span class="tw-lbl">Phase Error</span>
+        <span class="tw-val" id="twPhase">--&deg;</span>
+      </div>
+      <button id="btnWarpWindow" class="primary">Warp to Window</button>
+    </div>
+  </div>
+
+  <div id="throttlePanel">
+    <div class="thr-col">
+      <span style="font-size:9px;color:var(--muted);font-weight:700;">THROTTLE</span>
+      <span id="throttlePct">0%</span>
+      <div id="throttleTrack">
+        <div id="throttleFill"></div>
+        <div id="throttleKnob"></div>
+      </div>
+    </div>
+    <div class="flight-action-col">
+      <button id="btnEngineToggle" class="eng-off">ENGINES OFF (E)</button>
+      <button id="stageLaunchBtn">STAGE (SPACE)</button>
+    </div>
+  </div>
+
+  <div id="telemetryBar">
+    <div class="tel-item"><span class="tel-k">Body / SOI</span><span class="tel-v" id="telBody">Earth</span></div>
+    <div class="tel-item"><span class="tel-k">Altitude</span><span class="tel-v" id="telAlt">0 m</span></div>
+    <div class="tel-item"><span class="tel-k">Velocity</span><span class="tel-v" id="telVel">0 m/s</span></div>
+    <div class="tel-item"><span class="tel-k">Apo / Peri</span><span class="tel-v" id="telApPe">0 / 0</span></div>
+    <div class="tel-item"><span class="tel-k">Fuel / Elec</span><span class="tel-v" id="telFuel">100%</span></div>
+    <div class="tel-item"><span class="tel-k">Heat</span><span class="tel-v" id="telHeat">300 K</span></div>
+  </div>
+
+  <div id="flightControlsHint">
+    A/D: Pitch/Drive | Q/E: Roll | W/S: Throttle | F: Engines | B: Brakes | Space: Stage | G: Gear/Legs | P: Chute | O: Solar | M: Map | L/R-Drag: 3D Orbit | Shift+L / M-Drag: Pan
+  </div>
+</div>
+
+<div id="toastMsg"></div>
+
+<script>
+window.SOLAR_SYSTEM = [
+  {
+    id: 'sun', name: 'Sun', parent: null,
+    radius: 34800000, mu: 3.308e17, color: '#fde047', color2: '#f97316',
+    orbitRadius: 0, startAngle: 0, soi: Infinity,
+    heatZone: { startRadius: 95000000, lethalRadius: 42000000, maxFlux: 1800 },
+    atmosphere: null, rings: null, hasSurface: false
+  },
+  {
+    id: 'mercury', name: 'Mercury', parent: 'sun',
+    radius: 122000, mu: 5.51e10, color: '#9ca3af', color2: '#6b7280',
+    orbitRadius: 2.89e9, startAngle: 0.8, soi: 6.5e6,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'venus', name: 'Venus', parent: 'sun',
+    radius: 302500, mu: 8.12e11, color: '#eab308', color2: '#ca8a04',
+    orbitRadius: 5.41e9, startAngle: 2.1, soi: 3.1e7,
+    atmosphere: { height: 42000, density0: 4.5, scaleHeight: 7500, color: 'rgba(250, 204, 21, 0.35)' },
+    rings: null, hasSurface: true
+  },
+  {
+    id: 'earth', name: 'Earth', parent: 'sun',
+    radius: 315000, mu: 9.73e11, color: '#2563eb', color2: '#16a34a',
+    orbitRadius: 7.48e9, startAngle: 0.0, soi: 4.6e7,
+    atmosphere: { height: 30000, density0: 1.225, scaleHeight: 5000, color: 'rgba(96, 165, 250, 0.35)' },
+    rings: null, hasSurface: true
+  },
+  {
+    id: 'moon', name: 'Moon', parent: 'earth',
+    radius: 86800, mu: 1.22e10, color: '#cbd5e1', color2: '#94a3b8',
+    orbitRadius: 1.92e7, startAngle: 1.2, soi: 3.3e6,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'mars', name: 'Mars', parent: 'sun',
+    radius: 169500, mu: 1.07e11, color: '#dc2626', color2: '#9a3412',
+    orbitRadius: 1.14e10, startAngle: 0.62, soi: 2.8e7,
+    atmosphere: { height: 22000, density0: 0.12, scaleHeight: 4200, color: 'rgba(248, 113, 113, 0.25)' },
+    rings: null, hasSurface: true
+  },
+  {
+    id: 'phobos', name: 'Phobos', parent: 'mars',
+    radius: 11000, mu: 6.9e7, color: '#78716c', color2: '#57534e',
+    orbitRadius: 4.7e5, startAngle: 0.5, soi: 4.5e4,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'deimos', name: 'Deimos', parent: 'mars',
+    radius: 6200, mu: 1.8e7, color: '#a8a29e', color2: '#78716c',
+    orbitRadius: 1.17e6, startAngle: 3.9, soi: 3.2e4,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'jupiter', name: 'Jupiter', parent: 'sun',
+    radius: 3495000, mu: 3.03e14, color: '#d97706', color2: '#b45309',
+    orbitRadius: 3.89e10, startAngle: 1.5, soi: 2.4e9,
+    atmosphere: { height: 140000, density0: 2.8, scaleHeight: 24000, color: 'rgba(245, 158, 11, 0.35)' },
+    rings: null, hasSurface: false
+  },
+  {
+    id: 'io', name: 'Io', parent: 'jupiter',
+    radius: 91000, mu: 1.49e10, color: '#facc15', color2: '#ca8a04',
+    orbitRadius: 2.11e7, startAngle: 0.3, soi: 1.1e6,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'europa', name: 'Europa', parent: 'jupiter',
+    radius: 78000, mu: 8.0e9, color: '#e2e8f0', color2: '#93c5fd',
+    orbitRadius: 3.35e7, startAngle: 1.9, soi: 1.3e6,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'ganymede', name: 'Ganymede', parent: 'jupiter',
+    radius: 131700, mu: 2.47e10, color: '#94a3b8', color2: '#64748b',
+    orbitRadius: 5.35e7, startAngle: 3.1, soi: 2.6e6,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'callisto', name: 'Callisto', parent: 'jupiter',
+    radius: 120500, mu: 1.79e10, color: '#475569', color2: '#334155',
+    orbitRadius: 9.41e7, startAngle: 4.8, soi: 3.8e6,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'saturn', name: 'Saturn', parent: 'sun',
+    radius: 2911000, mu: 8.85e13, color: '#fcd34d', color2: '#d97706',
+    orbitRadius: 7.15e10, startAngle: 2.7, soi: 2.7e9,
+    atmosphere: { height: 130000, density0: 2.2, scaleHeight: 22000, color: 'rgba(253, 224, 71, 0.3)' },
+    rings: { inner: 3600000, outer: 6800000, color: 'rgba(234, 214, 165, 0.45)' },
+    hasSurface: false
+  },
+  {
+    id: 'enceladus', name: 'Enceladus', parent: 'saturn',
+    radius: 12600, mu: 1.8e8, color: '#f8fafc', color2: '#cbd5e1',
+    orbitRadius: 1.19e7, startAngle: 0.9, soi: 1.9e5,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'rhea', name: 'Rhea', parent: 'saturn',
+    radius: 38200, mu: 3.86e8, color: '#cbd5e1', color2: '#94a3b8',
+    orbitRadius: 2.63e7, startAngle: 2.4, soi: 4.2e5,
+    atmosphere: null, rings: null, hasSurface: true
+  },
+  {
+    id: 'titan', name: 'Titan', parent: 'saturn',
+    radius: 128700, mu: 2.24e10, color: '#f59e0b', color2: '#b45309',
+    orbitRadius: 6.11e7, startAngle: 4.1, soi: 3.9e6,
+    atmosphere: { height: 35000, density0: 1.8, scaleHeight: 6200, color: 'rgba(245, 158, 11, 0.42)' },
+    rings: null, hasSurface: true
+  },
+  {
+    id: 'uranus', name: 'Uranus', parent: 'sun',
+    radius: 1268000, mu: 1.45e13, color: '#67e8f9', color2: '#06b6d4',
+    orbitRadius: 1.43e11, startAngle: 4.5, soi: 2.5e9,
+    atmosphere: { height: 95000, density0: 1.9, scaleHeight: 17000, color: 'rgba(103, 232, 249, 0.3)' },
+    rings: null, hasSurface: false
+  },
+  {
+    id: 'neptune', name: 'Neptune', parent: 'sun',
+    radius: 1231000, mu: 1.71e13, color: '#3b82f6', color2: '#1d4ed8',
+    orbitRadius: 2.25e11, startAngle: 5.4, soi: 4.3e9,
+    atmosphere: { height: 90000, density0: 2.1, scaleHeight: 16500, color: 'rgba(59, 130, 246, 0.35)' },
+    rings: null, hasSurface: false
+  }
+];
+
+window.PARTS_CATALOG = {
+  capsule_1: {
+    id: 'capsule_1', name: '1-Crew Capsule', cat: 'Command',
+    w: 2, h: 2, mass: 1.6, crew: 1, probe: false, torque: 18,
+    elecCap: 120, color: '#e2e8f0', desc: '1 Astronaut (No EVA)'
+  },
+  capsule_3: {
+    id: 'capsule_3', name: '3-Crew Capsule', cat: 'Command',
+    w: 3, h: 2, mass: 3.4, crew: 3, probe: false, torque: 32,
+    elecCap: 240, color: '#cbd5e1', desc: '3 Astronauts (No EVA)'
+  },
+  cockpit_mk1: {
+    id: 'cockpit_mk1', name: 'Mk1 Nose Cockpit', cat: 'Command',
+    w: 2, h: 3, mass: 1.4, crew: 1, probe: false, torque: 30,
+    elecCap: 150, maxTemp: 1800, liftArea: 2.2, controlAuth: 0.4,
+    color: '#e2e8f0', desc: '1-Crew | High pitch torque'
+  },
+  cockpit_shuttle: {
+    id: 'cockpit_shuttle', name: 'Shuttle Cockpit', cat: 'Command',
+    w: 3, h: 3, mass: 3.2, crew: 3, probe: false, torque: 44,
+    elecCap: 300, maxTemp: 2600, liftArea: 5.2, controlAuth: 0.7,
+    color: '#f1f5f9', desc: '3-Crew | 2600K TPS | Aero lift'
+  },
+  probe: {
+    id: 'probe', name: 'Unmanned Probe', cat: 'Command',
+    w: 2, h: 1, mass: 0.6, crew: 0, probe: true, torque: 12,
+    elecCap: 150, color: '#fbbf24', desc: 'Autonomous AI core'
+  },
+  tank_sm: {
+    id: 'tank_sm', name: 'Small Fuel Tank', cat: 'Fuel Tanks',
+    w: 2, h: 2, mass: 0.4, fuel: 4.0, fuelType: 'lf',
+    color: '#f8fafc', desc: '4.0 t Propellant'
+  },
+  tank_md: {
+    id: 'tank_md', name: 'Med Fuel Tank', cat: 'Fuel Tanks',
+    w: 2, h: 4, mass: 0.8, fuel: 9.0, fuelType: 'lf',
+    color: '#f1f5f9', desc: '9.0 t Propellant'
+  },
+  tank_lg: {
+    id: 'tank_lg', name: 'Large Fuel Tank', cat: 'Fuel Tanks',
+    w: 3, h: 6, mass: 2.2, fuel: 27.0, fuelType: 'lf',
+    color: '#e2e8f0', desc: '27.0 t Propellant'
+  },
+  eng_titan: {
+    id: 'eng_titan', name: 'Titan Engine', cat: 'Engines',
+    w: 3, h: 2, mass: 4.8, thrust: 1100, isp: 275, fuelType: 'lf',
+    stageable: true, color: '#475569', desc: '1100 kN | Isp 275s'
+  },
+  eng_hawk: {
+    id: 'eng_hawk', name: 'Hawk Engine', cat: 'Engines',
+    w: 2, h: 2, mass: 2.4, thrust: 480, isp: 285, fuelType: 'lf',
+    stageable: true, color: '#64748b', desc: '480 kN | Isp 285s'
+  },
+  eng_valiant: {
+    id: 'eng_valiant', name: 'Valiant Engine', cat: 'Engines',
+    w: 2, h: 2, mass: 1.4, thrust: 220, isp: 320, fuelType: 'lf',
+    stageable: true, color: '#334155', desc: '220 kN | Isp 320s'
+  },
+  eng_frontier: {
+    id: 'eng_frontier', name: 'Frontier Engine', cat: 'Engines',
+    w: 2, h: 2, mass: 6.0, thrust: 981, isp: 290, fuelType: 'lf',
+    stageable: true, color: '#64748b', desc: '100t Thrust • 290s Isp (LH2)'
+  },
+  eng_terrier: {
+    id: 'eng_terrier', name: 'Terrier Engine', cat: 'Engines',
+    w: 2, h: 1, mass: 0.6, thrust: 85, isp: 350, fuelType: 'lf',
+    stageable: true, color: '#64748b', desc: '85 kN | Isp 350s'
+  },
+  eng_kolibri: {
+    id: 'eng_kolibri', name: 'Kolibri Engine', cat: 'Engines',
+    w: 1, h: 1, mass: 0.25, thrust: 32, isp: 340, fuelType: 'lf',
+    stageable: true, color: '#94a3b8', desc: '32 kN | Isp 340s'
+  },
+  eng_ion: {
+    id: 'eng_ion', name: 'Ion Engine', cat: 'Engines',
+    w: 1, h: 1, mass: 0.35, thrust: 12, isp: 1400, fuelType: 'lf', elecDraw: 14,
+    stageable: true, color: '#38bdf8', desc: '12 kN | Isp 1400s + Elec'
+  },
+  wing_fin: {
+    id: 'wing_fin', name: 'Aero Tail Fin', cat: 'Aerodynamics',
+    w: 1, h: 2, mass: 0.22, wing: true, liftArea: 5.5, controlAuth: 1.2, maxTemp: 1600,
+    color: '#f1f5f9', desc: 'Aero lift & pitch elevon'
+  },
+  wing_delta: {
+    id: 'wing_delta', name: 'Swept Delta Wing', cat: 'Aerodynamics',
+    w: 2, h: 4, mass: 0.55, wing: true, liftArea: 16.0, controlAuth: 2.5, maxTemp: 2600,
+    color: '#f8fafc', desc: 'High-lift delta wing | 2600K TPS'
+  },
+  sep_vert: {
+    id: 'sep_vert', name: 'Vert Separator', cat: 'Staging',
+    w: 2, h: 1, mass: 0.3, separator: 'vertical', sepForce: 35,
+    stageable: true, color: '#f97316', desc: 'Detaches lower stage'
+  },
+  sep_rad: {
+    id: 'sep_rad', name: 'Radial Separator', cat: 'Staging',
+    w: 1, h: 2, mass: 0.25, separator: 'radial', sepForce: 28,
+    stageable: true, color: '#ea580c', desc: 'Side booster decoupler'
+  },
+  sep_rad_3d: {
+    id: 'sep_rad_3d', name: '3D Radial Decoupler', cat: 'Staging',
+    w: 1, h: 2, mass: 0.35, separator: 'radial3d', sepForce: 36,
+    stageable: true, color: '#ea580c', desc: '2x/4x 3D radial cluster pylon'
+  },
+  heat_shield: {
+    id: 'heat_shield', name: 'Heat Shield', cat: 'Utility',
+    w: 2, h: 1, mass: 0.45, heatShield: true, maxTemp: 3200,
+    color: '#78350f', desc: 'Ablative reentry shield'
+  },
+  landing_leg: {
+    id: 'landing_leg', name: 'Landing Legs', cat: 'Utility',
+    w: 1, h: 2, mass: 0.2, leg: true,
+    color: '#94a3b8', desc: 'Deployable struts (G)'
+  },
+  parachute: {
+    id: 'parachute', name: 'Parachute', cat: 'Utility',
+    w: 1, h: 1, mass: 0.15, parachute: true,
+    stageable: true, color: '#ef4444', desc: 'Atmospheric brake (P)'
+  },
+  solar_panel: {
+    id: 'solar_panel', name: 'Solar Panel', cat: 'Utility',
+    w: 1, h: 2, mass: 0.12, solar: true, elecGen: 22,
+    color: '#1d4ed8', desc: 'Generates electricity'
+  },
+  gear_nose: {
+    id: 'gear_nose', name: 'Nose Landing Gear', cat: 'Wheels',
+    w: 1, h: 2, mass: 0.25, leg: true, aeroGear: true, wheel: true,
+    wheelRadius: 8, maxSpeed: 85, maxTemp: 2400,
+    color: '#e2e8f0', desc: 'Retractable nosewheel (G)'
+  },
+  gear_main: {
+    id: 'gear_main', name: 'Main Landing Gear', cat: 'Wheels',
+    w: 2, h: 2, mass: 0.55, leg: true, aeroGear: true, wheel: true,
+    wheelRadius: 12, maxSpeed: 95, maxTemp: 2400,
+    color: '#cbd5e1', desc: 'Retractable dual bogie (G)'
+  },
+  wheel_sm: {
+    id: 'wheel_sm', name: 'Small Rover Wheel', cat: 'Wheels',
+    w: 1, h: 1, mass: 0.15, wheel: true, wheelRadius: 10, maxSpeed: 22,
+    color: '#334155', desc: 'Motorized small wheel'
+  },
+  wheel_lg: {
+    id: 'wheel_lg', name: 'Large Rover Wheel', cat: 'Wheels',
+    w: 2, h: 2, mass: 0.45, wheel: true, wheelRadius: 18, maxSpeed: 35,
+    color: '#1e293b', desc: 'Heavy rover wheel'
+  }
+};
+</script>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { RoomEnvironment } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js';
+import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js';
+window.THREE = THREE;
+window.RoomEnvironment = RoomEnvironment;
+window.OrbitControls = OrbitControls;
+window.dispatchEvent(new Event('three-ready'));
+</script>
+<script src="game.js"></script>
+</body>
+</html>
