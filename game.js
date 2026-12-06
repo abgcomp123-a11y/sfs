@@ -1,4 +1,4 @@
-() => {
+(() => {
   'use strict';
 
   const oldCanvas2D = document.getElementById('gameCanvas');
