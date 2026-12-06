@@ -11,6 +11,9 @@
 
   const BODIES = window.SOLAR_SYSTEM;
   const BODY_MAP = Object.fromEntries(BODIES.map(b => [b.id, b]));
+  // Surgical tweak: enlarge planetary/lunar SOI radii for more forgiving capture envelopes
+  Object.values(BODY_MAP).forEach(b => { if (b.soi && isFinite(b.soi)) b.soi *= 1.6; });
+  if (BODY_MAP['mars']) BODY_MAP['mars'].soi = Math.max(BODY_MAP['mars'].soi, 55e6);
   const PARTS = window.PARTS_CATALOG;
 
   const GRID = 20;
@@ -1569,6 +1572,33 @@
         res.dvNeeded = orb.pe <= tgt.orbitRadius * 1.005 ? 0 : Math.max(1, vShip - vReq);
       }
       res.refParent = origin;
+
+      // Surgical tweak: sample 60 eccentric-anomaly steps along the vessel's current
+      // orbit to predict closest approach vs. target, setting minDist / interceptLocked.
+      res.minDist = Infinity;
+      res.interceptLocked = false;
+      if (orb.e < 0.999 && isFinite(orb.a) && orb.a > 10) {
+        const bSemi = orb.a * Math.sqrt(Math.max(0, 1 - orb.e * orb.e));
+        const cosE0 = (s.rx * pxU + s.ry * pyU) / orb.a + orb.e;
+        const sinE0 = (s.rx * qxU + s.ry * qyU) / Math.max(1, bSemi);
+        const E0 = Math.atan2(sinE0, cosE0);
+        const M0 = E0 - orb.e * Math.sin(E0);
+        const n = Math.sqrt(origin.mu / Math.pow(orb.a, 3));
+        let minDist = Infinity;
+        for (let i = 0; i < 60; i++) {
+          const E = E0 + (i / 60) * Math.PI * 2;
+          const cE = Math.cos(E), sE = Math.sin(E);
+          const dtPred = (((E - orb.e * sE) - M0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) / n;
+          const lx = orb.a * (cE - orb.e), ly = bSemi * sE;
+          const rrx = lx * pxU + ly * qxU, rry = lx * pyU + ly * qyU;
+          const tRel = getBodyRelState(tgt, state.simTime + dtPred);
+          const d = Math.hypot(rrx - tRel.x, rry - tRel.y);
+          if (d < minDist) minDist = d;
+        }
+        res.minDist = minDist;
+        res.interceptLocked = minDist < tgt.soi * 0.985;
+      }
+
       return res;
     }
 
@@ -1738,8 +1768,13 @@
     const tw = computeTransferData();
     const fmtWin = sec => sec <= 0 ? 'NOW!' : (sec < 120 ? `${Math.round(sec)}s` : (sec < 7200 ? `${(sec / 60).toFixed(1)}m` : `${(sec / 86400).toFixed(1)}d`));
     if (tw) {
-      $('twBurn').textContent = tw.isOuter ? 'PROGRADE (→)' : 'RETROGRADE (←)';
-      $('twBurn').style.color = state.windowOpen ? '#10b981' : '#93c5fd';
+      if (tw.interceptLocked) {
+        $('twBurn').textContent = `🎯 SOI INTERCEPT LOCKED  Min: ${(tw.minDist / 1000).toFixed(0)}km`;
+        $('twBurn').style.color = '#22c55e';
+      } else {
+        $('twBurn').textContent = tw.isOuter ? 'PROGRADE (→)' : 'RETROGRADE (←)';
+        $('twBurn').style.color = state.windowOpen ? '#10b981' : '#93c5fd';
+      }
       $('twDv').textContent = `${Math.round(tw.dvNeeded)} m/s`;
       $('twWinIn').textContent = fmtWin(tw.windowIn);
       $('twWinIn').style.color = state.windowOpen ? '#10b981' : '#f59e0b';
