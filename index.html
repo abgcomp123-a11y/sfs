@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -124,9 +124,18 @@
   }
   .stage-items { display: flex; flex-wrap: wrap; gap: 4px; }
   .stage-chip {
+    display: inline-flex; align-items: center; gap: 4px;
     font-size: 9px; background: rgba(59, 130, 246, 0.22); border: 1px solid rgba(59,130,246,0.45);
     border-radius: 3px; padding: 2px 5px; cursor: pointer;
   }
+  .stage-move-btn {
+    padding: 1px 4px; font-size: 9px; line-height: 1; border-radius: 3px;
+    background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #e2e8f0; cursor: pointer;
+  }
+  .stage-move-btn:hover { background: rgba(59, 130, 246, 0.5); }
+  .mobile-only-btn { display: none; }
+  #touchSteerControls { display: none; }
 
   #flightTopBar {
     position: fixed; top: 66px; left: 12px; right: auto; max-width: calc(100vw - 246px);
@@ -160,7 +169,7 @@
   #throttleTrack {
     position: relative; width: 26px; height: 195px;
     background: #0f172a; border: 1px solid var(--border); border-radius: 4px;
-    cursor: ns-resize; overflow: hidden;
+    cursor: ns-resize; overflow: hidden; touch-action: none;
   }
   #throttleFill {
     position: absolute; bottom: 0; left: 0; right: 0; height: 0%;
@@ -220,10 +229,27 @@
 
   @media (max-width: 768px) {
     #webglCanvas { touch-action: none; }
+    .mobile-only-btn { display: inline-flex; align-items: center; justify-content: center; }
+
+    /* Clean SFS-style dark-translucent floating pills */
+    #buildTopBar,
+    #buildSidebar,
+    #stagingPanel,
+    #camOrbitWidget,
+    #telemetryBar,
+    #flightTopBar,
+    #throttlePanel {
+      background: rgba(10, 15, 28, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      font-size: 11px;
+    }
+
     #buildTopBar {
       position: fixed; top: 0; left: 0; right: 0; z-index: 50;
-      height: auto; min-height: 44px; padding: 6px 8px;
-      flex-wrap: wrap; gap: 5px;
+      height: auto; min-height: 44px; padding: 5px 8px;
+      flex-wrap: wrap; gap: 4px;
+      border-bottom: 1px solid var(--border);
     }
     .vab-brand { font-size: 11px; gap: 6px; }
     #craftStats { font-size: 10px; gap: 8px; flex-wrap: wrap; }
@@ -237,58 +263,125 @@
     #stagingPanel button {
       padding: 6px 10px !important;
       font-size: 12px !important;
+      border-radius: 8px;
     }
+
+    /* Compact horizontal bottom dock for VAB part palette */
     #buildSidebar {
-      position: fixed; left: 0; right: auto; top: auto; bottom: 0;
-      width: 54vw; max-width: 240px; max-height: 45vh; z-index: 30;
-      overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
-      border-top: 1px solid var(--border);
+      position: fixed; left: 6px; right: 6px; top: auto; bottom: 6px;
+      width: auto; max-width: none; max-height: 152px; z-index: 30;
+      border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; display: flex; flex-direction: column;
     }
     .build-controls {
       position: sticky; top: 0; z-index: 50;
-      background: var(--panel); padding: 6px; gap: 4px;
+      background: rgba(10, 15, 28, 0.88);
+      display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
+      padding: 5px 8px; border-bottom: 1px solid var(--border);
+      -webkit-overflow-scrolling: touch; touch-action: pan-x;
     }
+    .build-controls button { flex: 0 0 auto; }
     #partPalette {
-      max-height: 45vh; overflow-y: auto;
-      -webkit-overflow-scrolling: touch; touch-action: pan-y;
-      padding: 6px;
+      display: flex; flex-direction: row; align-items: stretch; gap: 8px;
+      overflow-x: auto; overflow-y: hidden; max-height: 108px;
+      -webkit-overflow-scrolling: touch; touch-action: pan-x;
+      padding: 6px 8px;
     }
+    #partPalette > div {
+      display: flex; flex-direction: column; flex: 0 0 auto;
+    }
+    .part-grid {
+      display: flex; flex-direction: row; flex-wrap: nowrap; gap: 5px;
+    }
+    .part-btn {
+      flex: 0 0 auto; min-width: 78px; max-width: 108px;
+      padding: 5px 7px; border-radius: 8px;
+    }
+    .part-btn .pname { font-size: 11px; }
+    .part-btn .pmeta { font-size: 9px; }
     .build-footer { display: none; }
+
+    /* Collapsible floating staging stack pill */
     #stagingPanel {
-      position: fixed; right: 0; left: auto; top: auto; bottom: 0;
-      width: 46vw; max-width: 200px; max-height: 45vh; z-index: 30;
+      position: fixed; right: 6px; left: auto; top: 96px; bottom: auto;
+      width: auto; min-width: 164px; max-width: 64vw; max-height: 45vh; z-index: 35;
+      border: 1px solid var(--border); border-radius: 12px;
       overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
-      border-top: 1px solid var(--border);
+    }
+    #stagingPanel.collapsed {
+      min-width: 0; max-width: none; width: auto; overflow: visible;
+    }
+    #stagingPanel.collapsed #stageList,
+    #stagingPanel.collapsed #btnAddStage,
+    #stagingPanel.collapsed #btnSubStage {
+      display: none;
     }
     #stagingPanel .panel-hdr {
-      position: sticky; top: 0; z-index: 50; background: var(--panel);
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(10, 15, 28, 0.9);
+      padding: 5px 8px; gap: 6px; font-size: 11px;
     }
     #stageList {
-      max-height: 45vh; overflow-y: auto;
+      max-height: calc(45vh - 38px); overflow-y: auto;
       -webkit-overflow-scrolling: touch; touch-action: pan-y;
-      padding: 6px;
+      padding: 6px; gap: 5px;
     }
+    .stage-card { padding: 5px; border-radius: 8px; }
+    .stage-chip { font-size: 10px; padding: 3px 6px; border-radius: 6px; }
+    .stage-move-btn {
+      padding: 3px 6px !important; font-size: 11px !important;
+      min-width: 22px; min-height: 22px;
+    }
+
     #camOrbitWidget {
-      bottom: calc(45vh + 8px); right: 8px; z-index: 25;
+      bottom: 164px; left: 6px; right: auto; z-index: 25;
+      border-radius: 10px; padding: 4px;
     }
+
+    /* Flight HUD floating pills */
     #telemetryBar {
-      top: 6px; left: 6px; right: 6px; padding: 5px 8px;
-      gap: 8px; flex-wrap: wrap; font-size: 10px; z-index: 40;
+      top: 6px; left: 6px; right: 6px; padding: 4px 8px;
+      gap: 6px 10px; flex-wrap: wrap; font-size: 11px; z-index: 45;
+      border-radius: 10px;
     }
     #flightTopBar {
-      position: fixed; top: 58px; left: 6px; right: 6px;
-      max-width: calc(100vw - 12px); max-height: 28vh; z-index: 50;
+      position: fixed; top: 56px; left: 6px; right: 6px;
+      max-width: calc(100vw - 12px); max-height: 24vh; z-index: 50;
       overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
-      flex-wrap: wrap; padding: 6px 8px; gap: 4px;
+      flex-wrap: wrap; padding: 5px 8px; gap: 4px; border-radius: 10px;
     }
-    .bar-group, #transferBox { flex-wrap: wrap; border-right: none; padding-right: 0; }
+    .bar-group, #transferBox { flex-wrap: wrap; border-right: none; padding-right: 0; gap: 4px; }
+    #transferBox { border-radius: 8px; padding: 4px 6px; font-size: 10px; }
+
+    /* Bottom-left thumb steering buttons */
+    #touchSteerControls {
+      display: flex; align-items: center; gap: 8px;
+      position: fixed; left: 8px; bottom: 10px; z-index: 40;
+    }
+    #touchSteerControls button {
+      width: 52px; height: 52px; border-radius: 999px;
+      font-size: 22px; font-weight: 700; padding: 0 !important;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(10, 15, 28, 0.78);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(110, 150, 220, 0.38);
+      color: #f8fafc; touch-action: none;
+    }
+    #touchSteerControls button.active {
+      background: rgba(59, 130, 246, 0.88);
+      border-color: #93c5fd;
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.55);
+    }
+
+    /* Bottom-right throttle slider + STAGE pill */
     #throttlePanel {
-      top: auto; bottom: 8px; left: 6px; transform: none;
-      padding: 6px; gap: 6px; z-index: 30;
+      left: auto; right: 8px; top: auto; bottom: 10px; transform: none;
+      padding: 6px 8px; gap: 8px; z-index: 40; border-radius: 12px;
     }
-    #throttleTrack { height: 110px; width: 22px; }
-    .flight-action-col { width: 102px; gap: 6px; }
-    #btnEngineToggle, #stageLaunchBtn { padding: 8px 6px; font-size: 11px; }
+    #throttleTrack { height: 112px; width: 26px; touch-action: none; }
+    .flight-action-col { width: 104px; gap: 6px; }
+    #btnEngineToggle, #stageLaunchBtn { padding: 9px 6px; font-size: 11px; border-radius: 8px; }
+
     #flightControlsHint { display: none; }
     #toastMsg { top: auto; bottom: 48vh; z-index: 60; }
   }
@@ -354,8 +447,12 @@
 
 <aside id="stagingPanel">
   <div class="panel-hdr">
-    <span>STAGING STACK</span>
-    <button id="btnAddStage" style="padding:2px 6px;font-size:10px;">+ Stage</button>
+    <span>STAGING</span>
+    <div style="display:flex;align-items:center;gap:4px;">
+      <button id="btnSubStage" title="Remove last stage" style="padding:2px 6px;font-size:10px;">- Stage</button>
+      <button id="btnAddStage" style="padding:2px 6px;font-size:10px;">+ Stage</button>
+      <button id="btnToggleStages" class="mobile-only-btn" style="padding:2px 6px;font-size:10px;">Stages &#9662;</button>
+    </div>
   </div>
   <div id="stageList"></div>
 </aside>
@@ -422,6 +519,11 @@
     <div class="tel-item"><span class="tel-k">Apo / Peri</span><span class="tel-v" id="telApPe">0 / 0</span></div>
     <div class="tel-item"><span class="tel-k">Fuel / Elec</span><span class="tel-v" id="telFuel">100%</span></div>
     <div class="tel-item"><span class="tel-k">Heat</span><span class="tel-v" id="telHeat">300 K</span></div>
+  </div>
+
+  <div id="touchSteerControls">
+    <button id="btnSteerLeft" aria-label="Rotate Left">&#8634;</button>
+    <button id="btnSteerRight" aria-label="Rotate Right">&#8635;</button>
   </div>
 
   <div id="flightControlsHint">
