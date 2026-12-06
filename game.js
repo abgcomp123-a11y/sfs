@@ -745,9 +745,43 @@
 
   function launchToOrbit() {
     launchRocket();
-    if (state.mode === 'FLIGHT' && state.ship) {
-      teleportShipToOrbit();
+    if (state.mode !== 'FLIGHT' || !state.ship) return;
+
+    // Fix: place the craft directly into an exact 50 km circular Earth orbit.
+    // (teleportShipToOrbit targeted a body-relative altitude that fell inside
+    // terrain height, so the ground-contact check immediately re-landed it.)
+    const s = state.ship;
+    const earth = BODY_MAP['earth'];
+    s.soiId = earth.id;               // dominantBody = Earth
+    const r = earth.radius + 50000;   // above max terrain relief -> no collision/clamp lock
+    const vCirc = Math.sqrt(earth.mu / r);
+    const ang = Math.PI / 2;
+    s.rx = Math.cos(ang) * r;
+    s.ry = Math.sin(ang) * r;
+    s.rz = 0;
+    s.rvx = -Math.sin(ang) * vCirc;   // exact circular tangent velocity
+    s.rvy = Math.cos(ang) * vCirc;
+    s.rvz = 0;
+    s.angle = ang + Math.PI / 2;
+    s.angVel = 0;
+    s.landed = false;                 // clear launchpad settle / landed clamp
+    s.onRails = false;                // force patched-conic free integration
+    s.heatFlux = 0;
+    s.parts.forEach(p => { p.temp = 300; p.engineOn = false; p.thrusting = false; });
+    state.enginesMaster = false;
+    state.warpIdx = 0;
+    state.warpTargetTime = null;
+    setWarp(0);
+    syncThrottleUI();
+    state.shipDirty = true;           // recompute/re-sync vessel meshes & orbital readouts next frame
+    updateTelemetry();                // immediate orbital-elements refresh
+    if (camera && controls) {         // reset camera focus on the ship
+      controls.target.set(0, 0, 0);
+      camera.position.set(0, 6, 34);
+      camera.lookAt(controls.target);
+      controls.update();
     }
+    toast(`Test Orbit: Earth 50.0 km circular (${Math.round(vCirc)} m/s)`);
   }
 
   function enterBuildMode() {
