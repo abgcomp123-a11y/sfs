@@ -761,16 +761,36 @@
   }
 
   function launchToOrbit() {
+    // Guard: with no craft in the VAB, launchRocket() aborts early (it only
+    // hides the part palette and toasts before ever setting state.mode), which
+    // left the button stuck halfway between BUILD and FLIGHT. Fail fast here.
+    if (!state.vabParts.length) { toast('Add parts first!'); return; }
+    if (!state.vabParts.some(p => PARTS[p.typeId].crew > 0 || PARTS[p.typeId].probe)) {
+      toast('Needs a Capsule, Cockpit, or Probe!'); return;
+    }
+
+    // Full VAB -> FLIGHT transition: builds the flight scene state, hides the
+    // build HUD, shows the flight HUD, sets state.mode = 'FLIGHT', spawns the
+    // vessel on the launchpad.
     launchRocket();
     if (state.mode !== 'FLIGHT' || !state.ship) return;
 
-    // Fix: place the craft directly into an exact 50 km circular Earth orbit.
-    // (teleportShipToOrbit targeted a body-relative altitude that fell inside
-    // terrain height, so the ground-contact check immediately re-landed it.)
+    // Belt-and-suspenders: guarantee the 3D scene/background actually switched
+    // from VAB to FLIGHT even if a later step below throws.
+    try {
+      if (typeof vabRoot !== 'undefined' && typeof flightRoot !== 'undefined') {
+        vabRoot.visible = false;
+        flightRoot.visible = true;
+        mapRoot.visible = false;
+        scene.background.setHex(0x04070e); // space background (Earth sky blends back in at low alt)
+      }
+    } catch (e) { /* scene objects not ready — renderFlightMode3D will set them each frame */ }
+
+    // Place the craft directly into an exact 50 km circular Earth orbit.
     const s = state.ship;
     const earth = BODY_MAP['earth'];
     s.soiId = earth.id;               // dominantBody = Earth
-    const r = earth.radius + 50000;   // above max terrain relief -> no collision/clamp lock
+    const r = earth.radius + 50000;   // far above terrain/contact band -> no launchpad clamp re-landing
     const vCirc = Math.sqrt(earth.mu / r);
     const ang = Math.PI / 2;
     s.rx = Math.cos(ang) * r;
@@ -781,18 +801,34 @@
     s.rvz = 0;
     s.angle = ang + Math.PI / 2;
     s.angVel = 0;
+    s.rollAngle = 0;
+    s.rotX3d = 0;
+    s.rotY3d = 0;
+    s.pitchVel3d = 0;
+    s.yawVel3d = 0;
     s.landed = false;                 // clear launchpad settle / landed clamp
     s.onRails = false;                // force patched-conic free integration
     s.heatFlux = 0;
-    s.parts.forEach(p => { p.temp = 300; p.engineOn = false; p.thrusting = false; });
+    s.parts.forEach(p => {
+      p.temp = 300;
+      p.engineOn = false;
+      p.thrusting = false;
+      if (p.chuteState === 1 || p.chuteState === 2) p.chuteState = 0;
+    });
     state.enginesMaster = false;
     state.warpIdx = 0;
     state.warpTargetTime = null;
+    state.warpToWindow = false;
+    state.particles = [];
+    audio.setThrust(0);
     setWarp(0);
     syncThrottleUI();
+    state.mapMode = false;            // ensure we view the 3D flight scene, not the orbit map
+    $('btnOrbitMap').classList.remove('active');
     state.shipDirty = true;           // recompute/re-sync vessel meshes & orbital readouts next frame
     updateTelemetry();                // immediate orbital-elements refresh
-    if (camera && controls) {         // reset camera focus on the ship
+    pushSnapshot();                   // revert history starts from orbit, not the pad
+    if (camera && controls) {         // refocus camera on the ship in the flight scene
       controls.target.set(0, 0, 0);
       camera.position.set(0, 6, 34);
       camera.lookAt(controls.target);
