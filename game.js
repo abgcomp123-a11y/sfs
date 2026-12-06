@@ -233,6 +233,28 @@
     $('btnPresetMars').onclick = loadMarsPreset;
     $('btnPresetShuttle').onclick = loadShuttlePreset;
     $('btnAddStage').onclick = () => { state.numStages++; renderStages(); };
+    if ($('btnSubStage')) {
+      $('btnSubStage').onclick = () => {
+        if (state.numStages <= 1) return;
+        state.numStages--;
+        const activeList = state.mode === 'BUILD' ? state.vabParts : (state.ship ? state.ship.parts : []);
+        activeList.forEach(p => { if (p.stage > state.numStages) p.stage = state.numStages; });
+        renderStages();
+        if (state.mode === 'BUILD') updateCraftStats();
+      };
+    }
+    if ($('btnToggleStages') && $('stagingPanel')) {
+      const stgPanel = $('stagingPanel');
+      const syncStgBtn = () => {
+        $('btnToggleStages').textContent = stgPanel.classList.contains('collapsed') ? 'Stages ▸' : 'Stages ▾';
+      };
+      if (window.innerWidth <= 768) stgPanel.classList.add('collapsed');
+      syncStgBtn();
+      $('btnToggleStages').onclick = () => {
+        stgPanel.classList.toggle('collapsed');
+        syncStgBtn();
+      };
+    }
     $('btnLaunch').onclick = launchRocket;
     $('btnLaunchRunway').onclick = launchToRunway;
     $('btnLaunchOrbit').onclick = launchToOrbit;
@@ -264,7 +286,9 @@
     const setThrFromEvent = e => {
       if (WARP_LEVELS[state.warpIdx] > 5) { toast('Throttle locked above 5× warp'); return; }
       const rect = track.getBoundingClientRect();
-      const y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+      const touch = e.touches && e.touches.length ? e.touches[0] : (e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : null);
+      const clientY = touch ? touch.clientY : e.clientY;
+      const y = clientY - rect.top;
       state.throttle = Math.max(0, Math.min(1, 1 - y / rect.height));
       if (state.throttle > 0.01) state.enginesMaster = true;
       syncThrottleUI();
@@ -272,6 +296,41 @@
     track.onmousedown = e => { audio.init(); draggingThr = true; setThrFromEvent(e); };
     window.addEventListener('mousemove', e => { if (draggingThr) setThrFromEvent(e); });
     window.addEventListener('mouseup', () => { draggingThr = false; });
+    track.addEventListener('touchstart', e => {
+      e.preventDefault(); e.stopPropagation();
+      audio.init(); draggingThr = true; setThrFromEvent(e);
+    }, { passive: false });
+    window.addEventListener('touchmove', e => {
+      if (!draggingThr) return;
+      e.preventDefault();
+      setThrFromEvent(e);
+    }, { passive: false });
+    window.addEventListener('touchend', () => { draggingThr = false; });
+    window.addEventListener('touchcancel', () => { draggingThr = false; });
+
+    const bindTouchKeyHold = (id, keyCode) => {
+      const btn = $(id);
+      if (!btn) return;
+      const press = e => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        audio.init();
+        state.keys[keyCode] = true;
+        btn.classList.add('active');
+      };
+      const release = e => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        state.keys[keyCode] = false;
+        btn.classList.remove('active');
+      };
+      btn.addEventListener('touchstart', press, { passive: false });
+      btn.addEventListener('touchend', release, { passive: false });
+      btn.addEventListener('touchcancel', release, { passive: false });
+      btn.addEventListener('mousedown', press);
+      btn.addEventListener('mouseup', release);
+      btn.addEventListener('mouseleave', release);
+    };
+    bindTouchKeyHold('btnSteerLeft', 'ArrowLeft');
+    bindTouchKeyHold('btnSteerRight', 'ArrowRight');
 
     const bindOrbitBtn = (id, dTheta, dPhi) => {
       const btn = $(id);
@@ -442,14 +501,46 @@
         chip.className = 'stage-chip';
         chip.draggable = true;
         chip.style.cursor = 'grab';
+        let labelText = def.name;
         if (p.typeId === 'sep_rad' || p.typeId === 'sep_rad_3d') {
           const tag = p.typeId === 'sep_rad_3d' ? '3D Rad' : 'Rad Sep';
           const dirLbl = Math.abs(p.gz || 0) > Math.abs(p.gx) ? ((p.gz || 0) > 0 ? 'F' : 'B') : (p.gx < 0 ? 'L' : 'R');
-          chip.textContent = `${tag} (${dirLbl})`;
-        } else if (p.typeId === 'sep_vert') chip.textContent = 'Vert Sep';
-        else if (def.thrust) chip.textContent = def.name.replace(' Engine', '');
-        else chip.textContent = def.name;
-        chip.title = 'Drag onto a stage or click to move';
+          labelText = `${tag} (${dirLbl})`;
+        } else if (p.typeId === 'sep_vert') labelText = 'Vert Sep';
+        else if (def.thrust) labelText = def.name.replace(' Engine', '');
+
+        const lblSpan = document.createElement('span');
+        lblSpan.textContent = labelText;
+        chip.appendChild(lblSpan);
+
+        const moveStage = (delta, e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          const next = Math.max(1, Math.min(state.numStages, p.stage + delta));
+          if (next === p.stage) return;
+          state.hoveredPartUid = null;
+          p.stage = next;
+          renderStages();
+          if (state.mode === 'BUILD') updateCraftStats();
+        };
+        const btnUp = document.createElement('button');
+        btnUp.type = 'button';
+        btnUp.className = 'stage-move-btn';
+        btnUp.textContent = '▲';
+        btnUp.title = 'Move to previous stage';
+        btnUp.onclick = e => moveStage(-1, e);
+
+        const btnDown = document.createElement('button');
+        btnDown.type = 'button';
+        btnDown.className = 'stage-move-btn';
+        btnDown.textContent = '▼';
+        btnDown.title = 'Move to next stage';
+        btnDown.onclick = e => moveStage(1, e);
+
+        chip.appendChild(btnUp);
+        chip.appendChild(btnDown);
+
+        chip.title = 'Drag onto a stage, tap ▲/▼, or click to cycle';
         chip.ondragstart = e => {
           state.draggedStagePartUid = p.uid;
           e.dataTransfer.setData('text/plain', String(p.uid));
