@@ -1665,7 +1665,11 @@
       res.minDist = Infinity;
       res.interceptLocked = false;
       if (orb.e < 0.999 && isFinite(orb.a) && orb.a > 10) {
-        const bSemi = orb.a * Math.sqrt(Math.max(0, 1 - orb.e * orb.e));
+        const bSemi = orb.a * Math.sqrt(Math.max(0, 1 - orb.e * orb.e));        
+        const pxU = Math.cos(orb.argP), pyU = Math.sin(orb.argP);
+        const qSign = orb.h >= 0 ? 1 : -1;
+        const qxU = -pyU * qSign, qyU = pxU * qSign;
+
         const cosE0 = (s.rx * pxU + s.ry * pyU) / orb.a + orb.e;
         const sinE0 = (s.rx * qxU + s.ry * qyU) / Math.max(1, bSemi);
         const E0 = Math.atan2(sinE0, cosE0);
