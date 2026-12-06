@@ -1,4 +1,4 @@
-(() => {
+() => {
   'use strict';
 
   const oldCanvas2D = document.getElementById('gameCanvas');
@@ -11,9 +11,7 @@
 
   const BODIES = window.SOLAR_SYSTEM;
   const BODY_MAP = Object.fromEntries(BODIES.map(b => [b.id, b]));
-  // Surgical tweak: enlarge planetary/lunar SOI radii for more forgiving capture envelopes
-  Object.values(BODY_MAP).forEach(b => { if (b.soi && isFinite(b.soi)) b.soi *= 1.6; });
-  if (BODY_MAP['mars']) BODY_MAP['mars'].soi = Math.max(BODY_MAP['mars'].soi, 55e6);
+  if (BODY_MAP.mars) BODY_MAP.mars.soi = 55e6;
   const PARTS = window.PARTS_CATALOG;
 
   const GRID = 20;
@@ -28,7 +26,7 @@
     simTime: 0,
     symmetryMode: 'OFF', // 'OFF' | '2x' | '4x'
     deleteMode: false,
-    selectedPartType: 'capsule_1',
+    selectedPartType: null,
     dragPart: null,
     vabParts: [],
     nextUid: 1,
@@ -174,6 +172,12 @@
     state.deleteMode = !state.deleteMode;
     $('btnDeleteMode').classList.toggle('active', state.deleteMode);
     $('btnDeleteMode').textContent = state.deleteMode ? 'Delete Mode: ON (X)' : 'Delete Part (X)';
+    if (state.deleteMode && state.selectedPartType) clearSelectedPalettePart();
+  }
+
+  function clearSelectedPalettePart() {
+    state.selectedPartType = null;
+    document.querySelectorAll('.part-btn').forEach(b => b.classList.remove('active'));
   }
 
   function initUI() {
@@ -191,9 +195,13 @@
         btn.innerHTML = `<span class="pname">${p.name}</span><span class="pmeta">${p.desc}</span>`;
         btn.onclick = () => {
           audio.init(); audio.blip(520, 0.05);
-          state.selectedPartType = p.id;
-          if (state.deleteMode) toggleDeleteMode();
-          document.querySelectorAll('.part-btn').forEach(b => b.classList.toggle('active', b.dataset.pid === p.id));
+          if (state.selectedPartType === p.id) {
+            clearSelectedPalettePart();
+          } else {
+            state.selectedPartType = p.id;
+            if (state.deleteMode) toggleDeleteMode();
+            document.querySelectorAll('.part-btn').forEach(b => b.classList.toggle('active', b.dataset.pid === p.id));
+          }
         };
         grid.appendChild(btn);
       });
@@ -617,6 +625,22 @@
     if (!state.vabParts.some(p => PARTS[p.typeId].crew > 0 || PARTS[p.typeId].probe)) {
       toast('Needs a Capsule, Cockpit, or Probe!'); return;
     }
+    const rootPart = state.vabParts.find(p => PARTS[p.typeId].crew > 0 || PARTS[p.typeId].probe) || state.vabParts[0];
+    const visited = new Set([rootPart.uid]);
+    const q = [rootPart];
+    while (q.length) {
+      const cur = q.shift();
+      for (const nxt of state.vabParts) {
+        if (!visited.has(nxt.uid) && partsConnected(cur, nxt)) {
+          visited.add(nxt.uid);
+          q.push(nxt);
+        }
+      }
+    }
+    if (visited.size < state.vabParts.length) {
+      toast('Cannot launch: disconnected parts found!');
+      return;
+    }
 
     const earth = BODY_MAP['earth'];
     const tempShip = createVesselFromParts(state.vabParts, 'earth', 0, earth.radius, 0, 0, Math.PI / 2, 0);
@@ -651,7 +675,7 @@
     setWarp(0);
     syncThrottleUI();
     renderStages();
-    toast('On Launchpad! Press SPACE or E to Ignite');
+    toast('On Launchpad! Press SPACE or F to Ignite');
   }
 
   function launchToRunway() {
@@ -699,21 +723,14 @@
       : 'On Runway! Drive A/D, Ignite SPACE/F, B Brakes');
   }
 
-  function teleportShipToOrbit(targetAlt) {
-    // Must run in flight mode — while still in VAB/BUILD there is no active
-    // physics ship, so transition first (same guard as the ORBIT TEST button).
-    if (state.mode !== 'FLIGHT') launchRocket();
-    if (state.mode !== 'FLIGHT' || !state.ship) return;
+  function teleportShipToOrbit() {
+    if (!state.ship) return;
     const s = state.ship;
-    const body = BODY_MAP[s.soiId] || BODY_MAP['earth'];
-    // Default to a safe circularization altitude above atmosphere/terrain;
-    // an explicit targetAlt (e.g. 50000 for the 50 km test orbit) is honored
-    // as long as it clears the atmosphere.
+    const body = BODY_MAP[s.soiId];
     const minAlt = body.atmosphere ? body.atmosphere.height + 20000 : Math.max(25000, body.radius * 0.15);
-    const orbitAlt = (isFinite(targetAlt) && targetAlt >= minAlt) ? targetAlt
-      : (isFinite(body.soi) ? Math.min(minAlt, body.soi * 0.45 - body.radius) : minAlt);
+    const orbitAlt = isFinite(body.soi) ? Math.min(minAlt, body.soi * 0.45 - body.radius) : minAlt;
     const rOrbit = body.radius + Math.max(5000, orbitAlt);
-    const vOrb = Math.sqrt(body.mu / rOrbit);   // exact circular tangent velocity
+    const vOrb = Math.sqrt(body.mu / rOrbit);
     const ang = Math.hypot(s.rx, s.ry) > 1 ? Math.atan2(s.ry, s.rx) : Math.PI / 2;
 
     s.rx = Math.cos(ang) * rOrbit;
@@ -729,8 +746,7 @@
     s.rotY3d = 0;
     s.pitchVel3d = 0;
     s.yawVel3d = 0;
-    s.landed = false;      // clear launchpad settle / landed clamp
-    s.onRails = false;     // force free patched-conic integration (no stale rails state)
+    s.landed = false;
     s.heatFlux = 0;
     s.parts.forEach(p => {
       p.temp = 300;
@@ -740,101 +756,22 @@
     });
 
     state.enginesMaster = false;
-    state.warpIdx = 0;
     state.warpTargetTime = null;
     state.warpToWindow = false;
     state.particles = [];
     audio.setThrust(0);
     setWarp(0);
     syncThrottleUI();
-    state.shipDirty = true;  // recompute orbital elements / vessel meshes next frame
-    updateTelemetry();       // immediate orbital readout refresh
     pushSnapshot();
-    if (camera && controls) {  // refocus camera on the ship
-      controls.target.set(0, 0, 0);
-      camera.position.set(0, 6, 34);
-      camera.lookAt(controls.target);
-      controls.update();
-    }
     const altKm = ((rOrbit - body.radius) / 1000).toFixed(1);
     toast(`Orbit Test: ${body.name} ${altKm} km (${Math.round(vOrb)} m/s)`);
   }
 
   function launchToOrbit() {
-    // Guard: with no craft in the VAB, launchRocket() aborts early (it only
-    // hides the part palette and toasts before ever setting state.mode), which
-    // left the button stuck halfway between BUILD and FLIGHT. Fail fast here.
-    if (!state.vabParts.length) { toast('Add parts first!'); return; }
-    if (!state.vabParts.some(p => PARTS[p.typeId].crew > 0 || PARTS[p.typeId].probe)) {
-      toast('Needs a Capsule, Cockpit, or Probe!'); return;
-    }
-
-    // Full VAB -> FLIGHT transition: builds the flight scene state, hides the
-    // build HUD, shows the flight HUD, sets state.mode = 'FLIGHT', spawns the
-    // vessel on the launchpad.
     launchRocket();
-    if (state.mode !== 'FLIGHT' || !state.ship) return;
-
-    // Belt-and-suspenders: guarantee the 3D scene/background actually switched
-    // from VAB to FLIGHT even if a later step below throws.
-    try {
-      if (typeof vabRoot !== 'undefined' && typeof flightRoot !== 'undefined') {
-        vabRoot.visible = false;
-        flightRoot.visible = true;
-        mapRoot.visible = false;
-        scene.background.setHex(0x04070e); // space background (Earth sky blends back in at low alt)
-      }
-    } catch (e) { /* scene objects not ready — renderFlightMode3D will set them each frame */ }
-
-    // Place the craft directly into an exact 50 km circular Earth orbit.
-    const s = state.ship;
-    const earth = BODY_MAP['earth'];
-    s.soiId = earth.id;               // dominantBody = Earth
-    const r = earth.radius + 50000;   // far above terrain/contact band -> no launchpad clamp re-landing
-    const vCirc = Math.sqrt(earth.mu / r);
-    const ang = Math.PI / 2;
-    s.rx = Math.cos(ang) * r;
-    s.ry = Math.sin(ang) * r;
-    s.rz = 0;
-    s.rvx = -Math.sin(ang) * vCirc;   // exact circular tangent velocity
-    s.rvy = Math.cos(ang) * vCirc;
-    s.rvz = 0;
-    s.angle = ang + Math.PI / 2;
-    s.angVel = 0;
-    s.rollAngle = 0;
-    s.rotX3d = 0;
-    s.rotY3d = 0;
-    s.pitchVel3d = 0;
-    s.yawVel3d = 0;
-    s.landed = false;                 // clear launchpad settle / landed clamp
-    s.onRails = false;                // force patched-conic free integration
-    s.heatFlux = 0;
-    s.parts.forEach(p => {
-      p.temp = 300;
-      p.engineOn = false;
-      p.thrusting = false;
-      if (p.chuteState === 1 || p.chuteState === 2) p.chuteState = 0;
-    });
-    state.enginesMaster = false;
-    state.warpIdx = 0;
-    state.warpTargetTime = null;
-    state.warpToWindow = false;
-    state.particles = [];
-    audio.setThrust(0);
-    setWarp(0);
-    syncThrottleUI();
-    state.mapMode = false;            // ensure we view the 3D flight scene, not the orbit map
-    $('btnOrbitMap').classList.remove('active');
-    state.shipDirty = true;           // recompute/re-sync vessel meshes & orbital readouts next frame
-    updateTelemetry();                // immediate orbital-elements refresh
-    pushSnapshot();                   // revert history starts from orbit, not the pad
-    if (camera && controls) {         // refocus camera on the ship in the flight scene
-      controls.target.set(0, 0, 0);
-      camera.position.set(0, 6, 34);
-      camera.lookAt(controls.target);
-      controls.update();
+    if (state.mode === 'FLIGHT' && state.ship) {
+      teleportShipToOrbit();
     }
-    toast(`Test Orbit: Earth 50.0 km circular (${Math.round(vCirc)} m/s)`);
   }
 
   function enterBuildMode() {
@@ -844,6 +781,7 @@
     state.hoveredPartUid = null;
     state.draggedStagePartUid = null;
     state.vabDirty = true;
+    clearSelectedPalettePart();
     audio.setThrust(0);
     $('buildHud').classList.remove('hidden');
     $('flightHud').classList.add('hidden');
@@ -852,27 +790,81 @@
     renderStages();
   }
 
+  function cloneFlightPart(p) {
+    return {
+      uid: p.uid,
+      typeId: p.typeId,
+      gx: p.gx,
+      gy: p.gy,
+      gz: p.gz || 0,
+      stage: p.stage,
+      flipped: !!p.flipped,
+      rotY: p.rotY || 0,
+      fuel: p.fuel !== undefined ? p.fuel : 0,
+      elec: p.elec !== undefined ? p.elec : 0,
+      temp: p.temp !== undefined ? p.temp : 300,
+      engineOn: !!p.engineOn,
+      thrusting: !!p.thrusting,
+      legExt: p.legExt || 0,
+      legsOpen: !!p.legsOpen,
+      solarExt: p.solarExt || 0,
+      solarOpen: !!p.solarOpen,
+      chuteState: p.chuteState || 0,
+      gimbal: p.gimbal || 0,
+      elevon: p.elevon || 0,
+      wheelComp: p.wheelComp || 0,
+      wheelSpin: p.wheelSpin || 0,
+      separated: !!p.separated
+    };
+  }
+
+  function cloneFlightVessel(v) {
+    if (!v) return null;
+    return {
+      soiId: v.soiId,
+      rx: v.rx,
+      ry: v.ry,
+      rz: v.rz || 0,
+      rvx: v.rvx,
+      rvy: v.rvy,
+      rvz: v.rvz || 0,
+      angle: v.angle,
+      angVel: v.angVel,
+      rollAngle: v.rollAngle || 0,
+      rotX3d: v.rotX3d || 0,
+      rotY3d: v.rotY3d || 0,
+      pitchVel3d: v.pitchVel3d || 0,
+      yawVel3d: v.yawVel3d || 0,
+      landed: !!v.landed,
+      heatFlux: v.heatFlux || 0,
+      aeroSteer: v.aeroSteer || 0,
+      noCollideTimer: v.noCollideTimer || 0,
+      cacheVer: v.cacheVer || 0,
+      parts: v.parts ? v.parts.map(cloneFlightPart) : []
+    };
+  }
+
   function cloneFlightState() {
-    return JSON.parse(JSON.stringify({
+    return {
       simTime: state.simTime,
-      ship: state.ship,
-      debris: state.debris,
+      ship: cloneFlightVessel(state.ship),
+      debris: state.debris ? state.debris.map(cloneFlightVessel) : [],
       currentStage: state.currentStage,
       throttle: state.throttle,
       enginesMaster: state.enginesMaster
-    }));
+    };
   }
 
   function restoreFlightState(snap) {
     if (!snap) return;
-    const s = JSON.parse(JSON.stringify(snap));
-    state.simTime = s.simTime;
-    state.ship = s.ship;
-    state.debris = s.debris;
-    state.currentStage = s.currentStage;
-    state.throttle = s.throttle;
-    state.enginesMaster = s.enginesMaster;
+    state.simTime = snap.simTime;
+    state.ship = cloneFlightVessel(snap.ship);
+    state.debris = snap.debris ? snap.debris.map(cloneFlightVessel) : [];
+    state.currentStage = snap.currentStage;
+    state.throttle = snap.throttle;
+    state.enginesMaster = snap.enginesMaster;
     state.shipDirty = true;
+    if (state.ship) state.ship.cacheVer = (state.ship.cacheVer || 0) + 1;
     syncControlsForMode(false);
     setWarp(0);
     syncThrottleUI();
@@ -939,6 +931,8 @@
     }
 
     if (state.currentStage < state.numStages) state.currentStage++;
+    state.shipDirty = true;
+    if (state.ship) state.ship.cacheVer = (state.ship.cacheVer || 0) + 1;
     syncThrottleUI();
     renderStages();
   }
@@ -1101,13 +1095,17 @@
   }
 
   function checkSOI(v, isPlayer) {
+    const now = typeof performance !== 'undefined' ? performance.now() * 0.001 : Date.now() * 0.001;
+    if ((v.soiCooldown && now < v.soiCooldown) || (v._soiSimCooldown && state.simTime < v._soiSimCooldown)) return false;
     const body = BODY_MAP[v.soiId];
     const curDist = Math.hypot(v.rx, v.ry);
-    if (body.parent && curDist > body.soi) {
+    if (body.parent && curDist > body.soi * 1.015) {
       const rel = getBodyRelState(body, state.simTime);
       v.rx += rel.x; v.ry += rel.y;
       v.rvx += rel.vx; v.rvy += rel.vy;
       v.soiId = body.parent;
+      v.soiCooldown = now + 0.5;
+      v._soiSimCooldown = state.simTime + 0.5;
       if (isPlayer) {
         if (state.warpIdx > 2) setWarp(0);
         toast(`Entered ${BODY_MAP[v.soiId].name} SOI`);
@@ -1118,10 +1116,13 @@
       if (child.parent !== v.soiId) continue;
       const cRel = getBodyRelState(child, state.simTime);
       const dx = v.rx - cRel.x, dy = v.ry - cRel.y;
-      if (Math.hypot(dx, dy) < child.soi * 0.992) {
+      const dist = Math.hypot(dx, dy);
+      if (dist < child.soi * 0.985) {
         v.rx = dx; v.ry = dy;
         v.rvx -= cRel.vx; v.rvy -= cRel.vy;
         v.soiId = child.id;
+        v.soiCooldown = now + 0.5;
+        v._soiSimCooldown = state.simTime + 0.5;
         if (isPlayer) {
           setWarp(0);
           toast(`Entered ${child.name} SOI (Warp 1×)`);
@@ -1135,7 +1136,13 @@
   function stepCoastingOrbit(v, dt, isPlayer) {
     const body = BODY_MAP[v.soiId];
     const r0 = Math.hypot(v.rx, v.ry);
-    if (body.hasSurface && r0 < body.radius + 3500) {
+    const surfaceCutoff = Math.min(3500, body.radius * 0.08);
+    if (!body.hasSurface && r0 < body.radius * 0.88) {
+      v.parts = [];
+      if (isPlayer) { setWarp(0); toast(`Destroyed in ${body.name}!`); }
+      return true;
+    }
+    if (body.hasSurface && r0 < body.radius + surfaceCutoff) {
       if (isPlayer && state.warpIdx > 0) setWarp(0);
       return true;
     }
@@ -1174,7 +1181,7 @@
       const cE = Math.cos(E), sE = Math.sin(E);
       nxO = a * (cE - e);
       nyO = b * sE;
-      const rNew = a * (1 - e * cE);
+      const rNew = Math.max(1e-3, a * (1 - e * cE));
       const fac = Math.sqrt(mu * a) / rNew;
       nvxO = -fac * sE;
       nvyO = fac * Math.sqrt(Math.max(0, 1 - e * e)) * cE;
@@ -1187,10 +1194,11 @@
       const M = M0 + n * dt;
       let H = Math.asinh(M / e);
       for (let i = 0; i < 7; i++) H -= (e * Math.sinh(H) - H - M) / (e * Math.cosh(H) - 1);
+      H = Math.max(-20, Math.min(20, H));
       const cH = Math.cosh(H), sH = Math.sinh(H);
       nxO = absA * (e - cH);
       nyO = b * sH;
-      const rNew = absA * (e * cH - 1);
+      const rNew = Math.max(1e-3, absA * (e * cH - 1));
       const fac = Math.sqrt(mu * absA) / rNew;
       nvxO = -fac * sH;
       nvyO = fac * Math.sqrt(e * e - 1) * cH;
@@ -1205,11 +1213,40 @@
 
     const rNow = Math.hypot(v.rx, v.ry);
     const altNow = rNow - body.radius;
-    if ((body.atmosphere && altNow < body.atmosphere.height) || (body.hasSurface && altNow < 3500)) {
+    const surfaceCutoff = Math.min(3500, body.radius * 0.08);
+    if (!body.hasSurface && rNow < body.radius * 0.88) {
+      v.parts = [];
+      if (isPlayer) { setWarp(0); toast(`Destroyed in ${body.name}!`); }
+      return true;
+    }
+    if ((body.atmosphere && altNow < body.atmosphere.height) || (body.hasSurface && altNow < surfaceCutoff)) {
       if (isPlayer) { setWarp(0); toast(`Entered ${body.name} Atmosphere/Surface — Warp 1×`); }
       return true;
     }
     return checkSOI(v, isPlayer);
+  }
+
+  function getConnectedTanksForEngine(vessel, eng) {
+    if (!vessel || !eng) return [];
+    const vKey = `${vessel.parts.length}_${vessel.cacheVer || 0}`;
+    if (eng._tanksCacheKey === vKey && eng._cachedTanks) {
+      return eng._cachedTanks;
+    }
+    const seen = new Set([eng.uid]), q = [eng], tanks = [];
+    while (q.length) {
+      const cur = q.shift();
+      if (PARTS[cur.typeId] && PARTS[cur.typeId].fuel) {
+        tanks.push(cur);
+      }
+      for (const nxt of vessel.parts) {
+        if (seen.has(nxt.uid) || !partsConnected(cur, nxt) || PARTS[nxt.typeId].separator) continue;
+        seen.add(nxt.uid);
+        q.push(nxt);
+      }
+    }
+    eng._tanksCacheKey = vKey;
+    eng._cachedTanks = tanks;
+    return tanks;
   }
 
   function stepVessel(v, dt, isPlayer) {
@@ -1302,23 +1339,12 @@
         let fLift = 0.5 * airRho * forwardSpeed * forwardSpeed * totalLiftArea * cl * 0.0052 * hypSpeedFactor;
         const maxLiftForce = m * 1.5 * 9.81;
         if (fLift > maxLiftForce) fLift = maxLiftForce;
-        const liftAx = Math.cos(liftAng) * (fLift / m);
-        const liftAy = Math.sin(liftAng) * (fLift / m);
-        // Ensure total aerodynamic acceleration does not add prograde energy (dot(aeroAcc, vel) <= 0)
+        const liftX = Math.cos(liftAng) * (fLift / m);
+        const liftY = Math.sin(liftAng) * (fLift / m);
         const vUnitX = v.rvx / speed, vUnitY = v.rvy / speed;
-        const netAeroX = -(v.rvx / speed) * (fDrag / m) + liftAx;
-        const netAeroY = -(v.rvy / speed) * (fDrag / m) + liftAy;
-        const progradeDot = netAeroX * vUnitX + netAeroY * vUnitY;
-        if (progradeDot > 0) {
-          // Project out any positive prograde component from lift
-          const nonProgradeLiftX = liftAx - progradeDot * vUnitX;
-          const nonProgradeLiftY = liftAy - progradeDot * vUnitY;
-          ax += Math.max(0, nonProgradeLiftX);
-          ay += Math.max(0, nonProgradeLiftY);
-        } else {
-          ax += liftAx;
-          ay += liftAy;
-        }
+        const progradeLift = Math.max(0, liftX * vUnitX + liftY * vUnitY);
+        ax += liftX - progradeLift * vUnitX;
+        ay += liftY - progradeLift * vUnitY;
       }
 
       // Weathercock glide trim & elevon control depend on total airspeed (prevents stall-lock when forwardSpeed <= 4)
@@ -1391,14 +1417,10 @@
     });
 
     const getStageTanks = eng => {
-      const seen = new Set([eng.uid]), q = [eng], tanks = [];
-      while (q.length) {
-        const cur = q.shift();
-        if (cur.fuel > 0.0001) tanks.push(cur);
-        for (const nxt of v.parts) {
-          if (seen.has(nxt.uid) || !partsConnected(cur, nxt) || PARTS[nxt.typeId].separator) continue;
-          seen.add(nxt.uid); q.push(nxt);
-        }
+      const allTanks = getConnectedTanksForEngine(v, eng);
+      const tanks = [];
+      for (let i = 0; i < allTanks.length; i++) {
+        if (allTanks[i].fuel > 0.0001) tanks.push(allTanks[i]);
       }
       return tanks;
     };
@@ -1406,6 +1428,8 @@
     let totalThrust = 0;
     const thr = isPlayer && state.enginesMaster ? state.throttle : 0;
     v.parts.forEach(p => { p.thrusting = false; p.gimbal = 0; });
+
+    const pRatio = Math.max(0, Math.min(1, airRho / 1.225));
 
     if (thr > 0) {
       v.parts.forEach(p => {
@@ -1416,8 +1440,14 @@
         if (def.elecDraw && totalElec <= 0.1) return;
         if (def.elecDraw) totalElec = Math.max(0, totalElec - def.elecDraw * dt);
 
-        const f = def.thrust * thr;
-        const need = (f / (def.isp * G0)) * dt;
+        const ispSL = def.ispSL !== undefined ? def.ispSL : def.isp;
+        const ispVac = def.ispVac !== undefined ? def.ispVac : def.isp;
+        const effectiveIsp = ispSL * pRatio + ispVac * (1 - pRatio);
+        const thrustSL = def.thrust * (ispSL / ispVac);
+        const effectiveThrust = thrustSL * pRatio + def.thrust * (1 - pRatio);
+
+        const f = effectiveThrust * thr;
+        const need = (f / (effectiveIsp * G0)) * dt;
         const perTank = need / engTanks.length;
         let got = 0;
         engTanks.forEach(tk => {
@@ -1653,43 +1683,13 @@
       const orb = computeOrbitElements(s.rx, s.ry, s.rvx, s.rvy, origin.mu);
       const aGoal = (rShip + tgt.orbitRadius) / 2;
       const vReq = Math.sqrt(origin.mu * (2 / rShip - 1 / aGoal));
+      res.rawDv = res.isOuter ? (vReq - vShip) : (vShip - vReq);
       if (res.isOuter) {
         res.dvNeeded = (orb.e >= 1 || orb.ap >= tgt.orbitRadius * 0.995) ? 0 : Math.max(1, vReq - vShip);
       } else {
         res.dvNeeded = orb.pe <= tgt.orbitRadius * 1.005 ? 0 : Math.max(1, vShip - vReq);
       }
       res.refParent = origin;
-
-      // Surgical tweak: sample 60 eccentric-anomaly steps along the vessel's current
-      // orbit to predict closest approach vs. target, setting minDist / interceptLocked.
-      res.minDist = Infinity;
-      res.interceptLocked = false;
-      if (orb.e < 0.999 && isFinite(orb.a) && orb.a > 10) {
-        const bSemi = orb.a * Math.sqrt(Math.max(0, 1 - orb.e * orb.e));        
-        const pxU = Math.cos(orb.argP), pyU = Math.sin(orb.argP);
-        const qSign = orb.h >= 0 ? 1 : -1;
-        const qxU = -pyU * qSign, qyU = pxU * qSign;
-
-        const cosE0 = (s.rx * pxU + s.ry * pyU) / orb.a + orb.e;
-        const sinE0 = (s.rx * qxU + s.ry * qyU) / Math.max(1, bSemi);
-        const E0 = Math.atan2(sinE0, cosE0);
-        const M0 = E0 - orb.e * Math.sin(E0);
-        const n = Math.sqrt(origin.mu / Math.pow(orb.a, 3));
-        let minDist = Infinity;
-        for (let i = 0; i < 60; i++) {
-          const E = E0 + (i / 60) * Math.PI * 2;
-          const cE = Math.cos(E), sE = Math.sin(E);
-          const dtPred = (((E - orb.e * sE) - M0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) / n;
-          const lx = orb.a * (cE - orb.e), ly = bSemi * sE;
-          const rrx = lx * pxU + ly * qxU, rry = lx * pyU + ly * qyU;
-          const tRel = getBodyRelState(tgt, state.simTime + dtPred);
-          const d = Math.hypot(rrx - tRel.x, rry - tRel.y);
-          if (d < minDist) minDist = d;
-        }
-        res.minDist = minDist;
-        res.interceptLocked = minDist < tgt.soi * 0.985;
-      }
-
       return res;
     }
 
@@ -1701,6 +1701,7 @@
     if (!res) return null;
     const vInf = res.dv;
     const vEjectReq = Math.sqrt(vInf * vInf + (2 * origin.mu) / Math.max(origin.radius, rShip));
+    res.rawDv = vEjectReq - vShip;
     res.dvNeeded = Math.max(0, vEjectReq - vShip);
     res.refParent = BODY_MAP[origin.parent];
     return res;
@@ -1797,6 +1798,167 @@
     }
   }
 
+  function evalOrbMinDist(rx, ry, rvx, rvy, t0, centralBody, tgtBody) {
+    if (!centralBody || !tgtBody) return null;
+    const orb = computeOrbitElements(rx, ry, rvx, rvy, centralBody.mu);
+    const pxU = Math.cos(orb.argP), pyU = Math.sin(orb.argP);
+    const qSign = orb.h >= 0 ? 1 : -1;
+    const qxU = -pyU * qSign, qyU = pxU * qSign;
+
+    if (orb.e < 0.999 && isFinite(orb.a) && orb.a > 10) {
+      const bSemi = orb.a * Math.sqrt(Math.max(0, 1 - orb.e * orb.e));
+      const cosE0 = (rx * pxU + ry * pyU) / orb.a + orb.e;
+      const sinE0 = (rx * qxU + ry * qyU) / Math.max(1, bSemi);
+      const E0 = Math.atan2(sinE0, cosE0);
+      const M0 = E0 - orb.e * sinE0;
+      const n = Math.sqrt(centralBody.mu / (orb.a * orb.a * orb.a));
+      const evalAtE = E => {
+        const cE = Math.cos(E), sE = Math.sin(E);
+        const M = E - orb.e * sE;
+        const dtPred = ((M - M0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) / n;
+        const lx = orb.a * (cE - orb.e), ly = bSemi * sE;
+        const rxRel = lx * pxU + ly * qxU, ryRel = lx * pyU + ly * qyU;
+        const tRel = getBodyRelState(tgtBody, t0 + dtPred);
+        return Math.hypot(rxRel - tRel.x, ryRel - tRel.y);
+      };
+      let bestE = E0, minD = Infinity;
+      const step1 = (Math.PI * 2) / 96;
+      for (let i = 0; i <= 96; i++) {
+        const E = E0 + i * step1;
+        const d = evalAtE(E);
+        if (d < minD) { minD = d; bestE = E; }
+      }
+      const step2 = (step1 * 2) / 16;
+      const base2 = bestE - step1;
+      for (let i = 0; i <= 16; i++) {
+        const E = base2 + i * step2;
+        const d = evalAtE(E);
+        if (d < minD) { minD = d; bestE = E; }
+      }
+      const step3 = (step2 * 2) / 12;
+      const base3 = bestE - step2;
+      for (let i = 0; i <= 12; i++) {
+        const E = base3 + i * step3;
+        const d = evalAtE(E);
+        if (d < minD) minD = d;
+      }
+      return minD;
+    }
+
+    if (orb.e > 1.0001 && isFinite(orb.a) && orb.a < -10) {
+      const absA = -orb.a, e = orb.e, bSemi = absA * Math.sqrt(e * e - 1);
+      const yO = rx * qxU + ry * qyU;
+      const sH0 = bSemi > 1e-6 ? yO / bSemi : 0;
+      const H0 = Math.asinh(sH0);
+      const M0 = e * sH0 - H0;
+      const n = Math.sqrt(centralBody.mu / (absA * absA * absA));
+      const rMax = Math.max(tgtBody.orbitRadius * 1.35, Math.hypot(rx, ry) * 1.25);
+      const maxCosh = Math.min(Math.cosh(18), (rMax / absA + 1) / e);
+      const maxH = maxCosh > 1 ? Math.acosh(maxCosh) : H0 + 1.5;
+      if (maxH > H0 + 1e-5) {
+        const evalAtH = H => {
+          const Hc = Math.max(-20, Math.min(20, H));
+          const cH = Math.cosh(Hc), sH = Math.sinh(Hc);
+          const M = e * sH - Hc;
+          const dtPred = Math.max(0, (M - M0) / n);
+          const lx = absA * (e - cH), ly = bSemi * sH;
+          const rxRel = lx * pxU + ly * qxU, ryRel = lx * pyU + ly * qyU;
+          const tRel = getBodyRelState(tgtBody, t0 + dtPred);
+          return Math.hypot(rxRel - tRel.x, ryRel - tRel.y);
+        };
+        let bestH = H0, minD = Infinity;
+        const span = maxH - H0;
+        const step1 = span / 64;
+        for (let i = 0; i <= 64; i++) {
+          const H = H0 + i * step1;
+          const d = evalAtH(H);
+          if (d < minD) { minD = d; bestH = H; }
+        }
+        const step2 = (step1 * 2) / 14;
+        const base2 = Math.max(H0, bestH - step1);
+        for (let i = 0; i <= 14; i++) {
+          const H = Math.min(maxH, base2 + i * step2);
+          const d = evalAtH(H);
+          if (d < minD) minD = d;
+        }
+        return minD;
+      }
+    }
+    return null;
+  }
+
+  function getPredictedMinDist(s, tgtBody) {
+    if (!s || !tgtBody) return null;
+    const curBody = BODY_MAP[s.soiId];
+    if (!curBody) return null;
+
+    if (tgtBody.parent === s.soiId) {
+      const pred = evalOrbMinDist(s.rx, s.ry, s.rvx, s.rvy, state.simTime, curBody, tgtBody);
+      if (pred !== null) return pred;
+    } else if (curBody.parent && tgtBody.parent === curBody.parent && isFinite(curBody.soi)) {
+      const orb = computeOrbitElements(s.rx, s.ry, s.rvx, s.rvy, curBody.mu);
+      const pxU = Math.cos(orb.argP), pyU = Math.sin(orb.argP);
+      const qSign = orb.h >= 0 ? 1 : -1;
+      const qxU = -pyU * qSign, qyU = pxU * qSign;
+      const xO = s.rx * pxU + s.ry * pyU, yO = s.rx * qxU + s.ry * qyU;
+      let dtExit = null, rxEx = s.rx, ryEx = s.ry, vxEx = s.rvx, vyEx = s.rvy;
+
+      if (orb.e > 1.000001 && isFinite(orb.a) && orb.a < -10) {
+        const absA = -orb.a, e = orb.e, bSemi = absA * Math.sqrt(e * e - 1);
+        const sH0 = bSemi > 1e-6 ? yO / bSemi : 0;
+        const H0 = Math.asinh(sH0);
+        const M0 = e * sH0 - H0;
+        const n = Math.sqrt(curBody.mu / (absA * absA * absA));
+        const maxCosh = Math.max(1, (curBody.soi / absA + 1) / e);
+        const H_ex = Math.min(20, Math.acosh(maxCosh));
+        if (H0 >= H_ex) {
+          dtExit = 0;
+        } else {
+          const M_ex = e * Math.sinh(H_ex) - H_ex;
+          dtExit = Math.max(0, (M_ex - M0) / n);
+          const cH = Math.cosh(H_ex), sH = Math.sinh(H_ex);
+          const lx = absA * (e - cH), ly = bSemi * sH;
+          const rEx = Math.max(1e-3, absA * (e * cH - 1));
+          const fac = Math.sqrt(curBody.mu * absA) / rEx;
+          const lvx = -fac * sH, lvy = fac * Math.sqrt(e * e - 1) * cH;
+          rxEx = lx * pxU + ly * qxU; ryEx = lx * pyU + ly * qyU;
+          vxEx = lvx * pxU + lvy * qxU; vyEx = lvx * pyU + lvy * qyU;
+        }
+      } else if (orb.e < 0.999999 && isFinite(orb.a) && orb.a > 10 && orb.ap > curBody.soi) {
+        const a = orb.a, e = orb.e, bSemi = a * Math.sqrt(Math.max(0, 1 - e * e));
+        const E0 = Math.atan2(bSemi > 1e-6 ? yO / bSemi : 0, xO / a + e);
+        const M0 = E0 - e * Math.sin(E0);
+        const n = Math.sqrt(curBody.mu / (a * a * a));
+        const cosE_ex = Math.max(-1, Math.min(1, (1 - curBody.soi / a) / e));
+        const E_ex = Math.acos(cosE_ex);
+        const M_ex = E_ex - e * Math.sin(E_ex);
+        dtExit = M_ex >= M0 ? (M_ex - M0) / n : (M_ex + Math.PI * 2 - M0) / n;
+        const cE = Math.cos(E_ex), sE = Math.sin(E_ex);
+        const lx = a * (cE - e), ly = bSemi * sE;
+        const rEx = Math.max(1e-3, a * (1 - e * cE));
+        const fac = Math.sqrt(curBody.mu * a) / rEx;
+        const lvx = -fac * sE, lvy = fac * Math.sqrt(Math.max(0, 1 - e * e)) * cE;
+        rxEx = lx * pxU + ly * qxU; ryEx = lx * pyU + ly * qyU;
+        vxEx = lvx * pxU + lvy * qxU; vyEx = lvx * pyU + lvy * qyU;
+      }
+
+      if (dtExit !== null) {
+        const pRel = getBodyRelState(curBody, state.simTime + dtExit);
+        const parentBody = BODY_MAP[curBody.parent];
+        const pred = evalOrbMinDist(
+          pRel.x + rxEx, pRel.y + ryEx,
+          pRel.vx + vxEx, pRel.vy + vyEx,
+          state.simTime + dtExit, parentBody, tgtBody
+        );
+        if (pred !== null) return pred;
+      }
+    }
+
+    const sw = getBodyWorldState(curBody, state.simTime);
+    const tw = getBodyWorldState(tgtBody, state.simTime);
+    return Math.hypot((sw.x + s.rx) - tw.x, (sw.y + s.ry) - tw.y);
+  }
+
   function updateTelemetry() {
     if (!state.ship) return;
     const s = state.ship;
@@ -1816,16 +1978,13 @@
       fuel += p.fuel; maxFuel += def.fuel || 0;
       if (p.temp > maxTemp) maxTemp = p.temp;
       if (def.thrust && p.engineOn) {
-        const seen = new Set([p.uid]), q = [p];
-        while (q.length) {
-          const cur = q.shift();
-          if (PARTS[cur.typeId].fuel && !seenTk.has(cur.uid)) {
-            seenTk.add(cur.uid); stgFuel += cur.fuel; stgMax += PARTS[cur.typeId].fuel;
-          }
-          for (const nxt of s.parts) {
-            if (!seen.has(nxt.uid) && partsConnected(cur, nxt) && !PARTS[nxt.typeId].separator) {
-              seen.add(nxt.uid); q.push(nxt);
-            }
+        const tanks = getConnectedTanksForEngine(s, p);
+        for (let i = 0; i < tanks.length; i++) {
+          const cur = tanks[i];
+          if (!seenTk.has(cur.uid)) {
+            seenTk.add(cur.uid);
+            stgFuel += cur.fuel;
+            stgMax += (PARTS[cur.typeId].fuel || 0);
           }
         }
       }
@@ -1859,13 +2018,8 @@
     const tw = computeTransferData();
     const fmtWin = sec => sec <= 0 ? 'NOW!' : (sec < 120 ? `${Math.round(sec)}s` : (sec < 7200 ? `${(sec / 60).toFixed(1)}m` : `${(sec / 86400).toFixed(1)}d`));
     if (tw) {
-      if (tw.interceptLocked) {
-        $('twBurn').textContent = `🎯 SOI INTERCEPT LOCKED  Min: ${(tw.minDist / 1000).toFixed(0)}km`;
-        $('twBurn').style.color = '#22c55e';
-      } else {
-        $('twBurn').textContent = tw.isOuter ? 'PROGRADE (→)' : 'RETROGRADE (←)';
-        $('twBurn').style.color = state.windowOpen ? '#10b981' : '#93c5fd';
-      }
+      $('twBurn').textContent = tw.isOuter ? 'PROGRADE (→)' : 'RETROGRADE (←)';
+      $('twBurn').style.color = state.windowOpen ? '#10b981' : '#93c5fd';
       $('twDv').textContent = `${Math.round(tw.dvNeeded)} m/s`;
       $('twWinIn').textContent = fmtWin(tw.windowIn);
       $('twWinIn').style.color = state.windowOpen ? '#10b981' : '#f59e0b';
@@ -1891,6 +2045,84 @@
       $('twDv').textContent = '-- m/s';
       $('twWinIn').textContent = '--';
       $('twPhase').textContent = '--°';
+    }
+
+    const tgtBody = BODY_MAP[state.targetId];
+    const fmtDbgDist = d => {
+      if (d === null || d === undefined || !isFinite(d)) return '--';
+      if (d >= 1e9) return `${(d / 1e9).toFixed(1)}Gm`;
+      if (d >= 1e6) return `${(d / 1e6).toFixed(1)}Mm`;
+      if (d >= 1e3) return `${(d / 1e3).toFixed(1)}km`;
+      return `${Math.round(d)}m`;
+    };
+    const minDist = tgtBody ? getPredictedMinDist(s, tgtBody) : null;
+    const soiLocked = !!(tgtBody && minDist !== null && isFinite(tgtBody.soi) && minDist < tgtBody.soi * 0.985);
+
+    let caStat = $('twCaStat');
+    if (!caStat && $('transferBox')) {
+      caStat = document.createElement('div');
+      caStat.id = 'twCaStat';
+      caStat.className = 'tw-stat';
+      caStat.innerHTML = '<span class="tw-lbl" id="twCaLbl">MinDist</span><span class="tw-val" id="twMinDist">--</span>';
+      const warpBtn = $('btnWarpWindow');
+      if (warpBtn && warpBtn.parentNode === $('transferBox')) $('transferBox').insertBefore(caStat, warpBtn);
+      else $('transferBox').appendChild(caStat);
+    }
+    if (caStat) {
+      if (tgtBody) {
+        caStat.style.display = 'flex';
+        const minDistStr = fmtDbgDist(minDist);
+        if (soiLocked) {
+          caStat.style.background = 'rgba(21, 128, 61, 0.35)';
+          caStat.style.border = '1px solid #22c55e';
+          caStat.style.borderRadius = '4px';
+          caStat.style.padding = '1px 6px';
+          $('twCaLbl').textContent = 'SOI INTERCEPT LOCKED';
+          $('twCaLbl').style.color = '#4ade80';
+          $('twMinDist').textContent = `${minDistStr} (< ${fmtDbgDist(tgtBody.soi)})`;
+          $('twMinDist').style.color = '#86efac';
+        } else {
+          caStat.style.background = 'transparent';
+          caStat.style.border = 'none';
+          caStat.style.padding = '0';
+          $('twCaLbl').textContent = 'MinDist';
+          $('twCaLbl').style.color = '';
+          $('twMinDist').textContent = minDistStr;
+          $('twMinDist').style.color = '#f59e0b';
+        }
+      } else {
+        caStat.style.display = 'none';
+      }
+    }
+
+    let dbg = $('twDebugLine');
+    if (!dbg && $('transferBox')) {
+      dbg = document.createElement('div');
+      dbg.id = 'twDebugLine';
+      dbg.style.cssText = 'font-size:9.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#94a3b8;background:rgba(15,23,42,0.85);border:1px solid rgba(71,85,105,0.45);border-radius:4px;padding:3px 6px;margin-top:6px;line-height:1.35;word-break:break-word;';
+      $('transferBox').appendChild(dbg);
+    }
+    if (dbg) {
+      if (tgtBody) {
+        const domName = (tw && tw.refParent) ? tw.refParent.name : BODY_MAP[s.soiId].name;
+        const r1Val = tw && tw.r1 !== undefined ? tw.r1 : Math.hypot(s.rx, s.ry);
+        const r2Val = tw && tw.r2 !== undefined ? tw.r2 : (tgtBody.orbitRadius || 0);
+        const phaseStr = tw
+          ? `${(((tw.curPhase * 180 / Math.PI) % 360 + 360) % 360).toFixed(1)}° vs ${(((tw.idealPhase * 180 / Math.PI) % 360 + 360) % 360).toFixed(1)}°`
+          : '-- vs --';
+        const minDistStr = fmtDbgDist(minDist);
+        const soiStr = fmtDbgDist(tgtBody.soi);
+        const rawDvVal = tw ? (tw.rawDv !== undefined ? tw.rawDv : tw.dv) : null;
+        const rawDvStr = rawDvVal !== null ? `${Math.round(rawDvVal)} m/s` : '-- m/s';
+
+        dbg.style.display = 'block';
+        dbg.style.borderColor = soiLocked ? '#22c55e' : 'rgba(71,85,105,0.45)';
+        dbg.style.color = soiLocked ? '#86efac' : '#94a3b8';
+        dbg.textContent = (soiLocked ? 'SOI INTERCEPT LOCKED | ' : '') +
+          `Dom: ${domName} | r1: ${fmtDbgDist(r1Val)} | r2: ${fmtDbgDist(r2Val)} | Phase: ${phaseStr} | MinDist: ${minDistStr} / SOI: ${soiStr} | RawΔv: ${rawDvStr}`;
+      } else {
+        dbg.style.display = 'none';
+      }
     }
 
     if (state.warpTargetTime !== null) {
@@ -2747,8 +2979,24 @@
     const map = vesselGroup.userData.partMap;
     const activeUids = new Set(parts.map(p => p.uid));
 
+    const cleanupMeshMaterials = m => {
+      if (!m) return;
+      m.traverse(ch => {
+        if (partHoverTint.has(ch)) {
+          const hm = partHoverTint.get(ch);
+          if (hm && hm.dispose) hm.dispose();
+          partHoverTint.delete(ch);
+        }
+        if (ch.userData && ch.userData._heatMat) {
+          if (ch.userData._heatMat.dispose) ch.userData._heatMat.dispose();
+          ch.userData._heatMat = null;
+        }
+      });
+    };
+
     for (const [uid, mesh] of map.entries()) {
       if (!activeUids.has(uid)) {
+        cleanupMeshMaterials(mesh);
         vesselGroup.remove(mesh);
         map.delete(uid);
       }
@@ -2757,7 +3005,10 @@
     parts.forEach(p => {
       let mesh = map.get(p.uid);
       if (!mesh || mesh.userData.typeId !== p.typeId || mesh.userData.flipped !== p.flipped) {
-        if (mesh) vesselGroup.remove(mesh);
+        if (mesh) {
+          cleanupMeshMaterials(mesh);
+          vesselGroup.remove(mesh);
+        }
         mesh = buildPartMesh3D(p);
         mesh.userData.flipped = p.flipped;
         map.set(p.uid, mesh);
@@ -2802,17 +3053,24 @@
             partHoverTint.set(ch, hm);
           }
           ch.material = partHoverTint.get(ch);
-        } else if (heatRatio > 0.005) {
-          if (!ch.userData._heatMat) {
-            ch.userData._heatMat = ch.userData._origMat.clone();
+        } else {
+          if (partHoverTint.has(ch)) {
+            const hm = partHoverTint.get(ch);
+            if (hm && hm.dispose) hm.dispose();
+            partHoverTint.delete(ch);
           }
-          if (ch.userData._heatMat.emissive) {
-            ch.userData._heatMat.emissive.setRGB(1.0, 0.24, 0.02);
-            ch.userData._heatMat.emissiveIntensity = 0.25 + heatRatio * 2.4;
+          if (heatRatio > 0.005) {
+            if (!ch.userData._heatMat) {
+              ch.userData._heatMat = ch.userData._origMat.clone();
+            }
+            if (ch.userData._heatMat.emissive) {
+              ch.userData._heatMat.emissive.setRGB(1.0, 0.24, 0.02);
+              ch.userData._heatMat.emissiveIntensity = 0.25 + heatRatio * 2.4;
+            }
+            ch.material = ch.userData._heatMat;
+          } else if (ch.material !== ch.userData._origMat) {
+            ch.material = ch.userData._origMat;
           }
-          ch.material = ch.userData._heatMat;
-        } else if (ch.material !== ch.userData._origMat) {
-          ch.material = ch.userData._origMat;
         }
       });
 
@@ -3497,6 +3755,7 @@
     // Player Ship at Floating Origin (0, 0, 0) inside rocketGroup
     const sCom = getVesselMassAndCoM(s);
     if (state.shipDirty) {
+      if (s) s.cacheVer = (s.cacheVer || 0) + 1;
       syncVesselGroupMeshes(rocketGroup, s.parts, sCom.cx, sCom.cy);
       state.shipDirty = false;
     } else {
@@ -3663,7 +3922,14 @@
     // Clear old dynamic orbit lines
     while (mapLinesGroup.children.length) {
       const ch = mapLinesGroup.children[0];
-      ch.geometry.dispose();
+      if (ch.geometry) ch.geometry.dispose();
+      if (ch.material) {
+        if (Array.isArray(ch.material)) {
+          ch.material.forEach(m => m && m.dispose && m.dispose());
+        } else if (ch.material.dispose) {
+          ch.material.dispose();
+        }
+      }
       mapLinesGroup.remove(ch);
     }
 
@@ -3933,10 +4199,18 @@
         controls.enablePan = true;
         controls.screenSpacePanning = true;
         controls.enableRotate = true;
-        // Three.js OrbitControls inverts PAN<->ROTATE when shiftKey is held
-        controls.mouseButtons.LEFT = e.shiftKey ? THREE.MOUSE.PAN : null;
         controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
         controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+
+        if (e.button === 0) {
+          if (state.selectedPartType) {
+            controls.mouseButtons.LEFT = e.shiftKey ? THREE.MOUSE.PAN : null;
+          } else {
+            const { gx, gy } = getVabGridFromMouse(e.clientX, e.clientY);
+            const hit = state.vabParts.find(p => Math.abs(p.gx - gx) < PARTS[p.typeId].w / 2 && Math.abs(p.gy - gy) < PARTS[p.typeId].h / 2 && Math.abs(p.gz || 0) < 0.8);
+            controls.mouseButtons.LEFT = hit ? null : THREE.MOUSE.PAN;
+          }
+        }
       } else if (state.mode === 'FLIGHT' && !state.mapMode) {
         controls.enablePan = true;
         controls.screenSpacePanning = true;
@@ -3964,6 +4238,7 @@
       if (state.mode === 'BUILD') {
         // OrbitControls handles right/middle drag panning & Shift+Left drag orbit
         if (e.button === 1 || e.button === 2) {
+          if (state.selectedPartType) clearSelectedPalettePart();
           vabRightClick = { x: e.clientX, y: e.clientY, button: e.button };
           return;
         }
@@ -3980,16 +4255,25 @@
           return;
         }
 
+        // When no palette part is selected (null), dragging a placed part moves it
+        if (!state.selectedPartType) {
+          const existing = state.vabParts.find(p => Math.abs(p.gx - gx) < PARTS[p.typeId].w / 2 && Math.abs(p.gy - gy) < PARTS[p.typeId].h / 2 && Math.abs(p.gz || 0) < 0.8);
+          if (existing) state.dragPart = existing;
+          return;
+        }
+
         const selDef = PARTS[state.selectedPartType];
-        const existingGear = selDef && selDef.aeroGear
+        if (!selDef) { clearSelectedPalettePart(); return; }
+
+        const existingGear = selDef.aeroGear
           ? state.vabParts.find(p => PARTS[p.typeId].aeroGear && Math.abs(p.gx - gx) < PARTS[p.typeId].w / 2 && Math.abs(p.gy - gy) < PARTS[p.typeId].h / 2)
           : null;
-        if (existingGear) { state.dragPart = existingGear; return; }
+        if (existingGear) { state.dragPart = existingGear; clearSelectedPalettePart(); return; }
 
         const existing = state.vabParts.find(p => Math.abs(p.gx - gx) < PARTS[p.typeId].w / 2 && Math.abs(p.gy - gy) < PARTS[p.typeId].h / 2 && Math.abs(p.gz || 0) < 0.8);
-        if (existing && !(selDef && selDef.aeroGear)) { state.dragPart = existing; return; }
+        if (existing && !selDef.aeroGear) { state.dragPart = existing; clearSelectedPalettePart(); return; }
 
-        const mountGz = (selDef && selDef.aeroGear && existing) ? -0.5 : 0;
+        const mountGz = (selDef.aeroGear && existing) ? -0.5 : 0;
         addVabPart(state.selectedPartType, gx, gy, 1, gx > 0, mountGz, 0);
         if (state.symmetryMode !== 'OFF' && Math.abs(gx) > 0.25) {
           addVabPart(state.selectedPartType, -gx, gy, 1, -gx > 0, mountGz, 0);
@@ -3999,6 +4283,7 @@
           }
         }
         audio.blip(480, 0.05);
+        clearSelectedPalettePart();
         updateCraftStats(); renderStages();
       } else if (state.mapMode) {
         state.mapDrag = {
@@ -4196,6 +4481,11 @@
 
   window.addEventListener('keydown', e => {
     state.keys[e.code] = true;
+    if (e.code === 'Escape') {
+      if (state.selectedPartType) clearSelectedPalettePart();
+      if (state.deleteMode) toggleDeleteMode();
+      return;
+    }
     if (state.mode === 'BUILD' && e.code === 'KeyX') { toggleDeleteMode(); return; }
     if (state.mode !== 'FLIGHT' || !state.ship) return;
     if (e.code === 'Space') { e.preventDefault(); activateNextStage(); }
@@ -4275,15 +4565,17 @@
       const thrustActive = !warpLocked && state.enginesMaster && state.throttle > 0;
       const inAtmo = b.atmosphere && alt < b.atmosphere.height;
       let effectiveWarp = warp;
-      if (effectiveWarp >= 100 && b.atmosphere && !thrustActive && !inAtmo) {
-        const orb = computeOrbitElements(s.rx, s.ry, s.rvx, s.rvy, b.mu);
-        const peAlt = orb.pe - b.radius;
+      if (effectiveWarp >= 100 && b.atmosphere && b.atmosphere.height > 0 && !thrustActive && !inAtmo) {
         const rNow = Math.hypot(s.rx, s.ry);
-        const rdotv = s.rx * s.rvx + s.ry * s.rvy;
-        if (peAlt < b.atmosphere.height || (rdotv < 0 && (rNow - b.radius) < b.atmosphere.height + 25000)) {
-          effectiveWarp = 1;
-          setWarp(0);
-          toast('Dropping out of warp for atmospheric entry');
+        if ((rNow - b.radius) < b.atmosphere.height + 25000) {
+          const orb = computeOrbitElements(s.rx, s.ry, s.rvx, s.rvy, b.mu);
+          const peAlt = orb.pe - b.radius;
+          const rdotv = s.rx * s.rvx + s.ry * s.rvy;
+          if (peAlt < b.atmosphere.height || (rdotv < 0 && (rNow - b.radius) < b.atmosphere.height + 25000)) {
+            effectiveWarp = 1;
+            setWarp(0);
+            toast('Dropping out of warp for atmospheric entry');
+          }
         }
       }
       const simDt = realDt * effectiveWarp;
