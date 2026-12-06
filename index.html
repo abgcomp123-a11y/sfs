@@ -217,6 +217,81 @@
     pointer-events: none; opacity: 0; transition: opacity 0.25s; z-index: 50;
   }
   #toastMsg.show { opacity: 1; }
+
+  @media (max-width: 768px) {
+    #webglCanvas { touch-action: none; }
+    #buildTopBar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+      height: auto; min-height: 44px; padding: 6px 8px;
+      flex-wrap: wrap; gap: 5px;
+    }
+    .vab-brand { font-size: 11px; gap: 6px; }
+    #craftStats { font-size: 10px; gap: 8px; flex-wrap: wrap; }
+    .vab-top-actions {
+      display: flex; flex-wrap: wrap; gap: 4px; width: 100%; align-items: center;
+    }
+    #buildTopBar button,
+    .vab-top-actions button,
+    .build-controls button,
+    #flightTopBar button,
+    #stagingPanel button {
+      padding: 6px 10px !important;
+      font-size: 12px !important;
+    }
+    #buildSidebar {
+      position: fixed; left: 0; right: auto; top: auto; bottom: 0;
+      width: 54vw; max-width: 240px; max-height: 45vh; z-index: 30;
+      overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+      border-top: 1px solid var(--border);
+    }
+    .build-controls {
+      position: sticky; top: 0; z-index: 50;
+      background: var(--panel); padding: 6px; gap: 4px;
+    }
+    #partPalette {
+      max-height: 45vh; overflow-y: auto;
+      -webkit-overflow-scrolling: touch; touch-action: pan-y;
+      padding: 6px;
+    }
+    .build-footer { display: none; }
+    #stagingPanel {
+      position: fixed; right: 0; left: auto; top: auto; bottom: 0;
+      width: 46vw; max-width: 200px; max-height: 45vh; z-index: 30;
+      overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+      border-top: 1px solid var(--border);
+    }
+    #stagingPanel .panel-hdr {
+      position: sticky; top: 0; z-index: 50; background: var(--panel);
+    }
+    #stageList {
+      max-height: 45vh; overflow-y: auto;
+      -webkit-overflow-scrolling: touch; touch-action: pan-y;
+      padding: 6px;
+    }
+    #camOrbitWidget {
+      bottom: calc(45vh + 8px); right: 8px; z-index: 25;
+    }
+    #telemetryBar {
+      top: 6px; left: 6px; right: 6px; padding: 5px 8px;
+      gap: 8px; flex-wrap: wrap; font-size: 10px; z-index: 40;
+    }
+    #flightTopBar {
+      position: fixed; top: 58px; left: 6px; right: 6px;
+      max-width: calc(100vw - 12px); max-height: 28vh; z-index: 50;
+      overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+      flex-wrap: wrap; padding: 6px 8px; gap: 4px;
+    }
+    .bar-group, #transferBox { flex-wrap: wrap; border-right: none; padding-right: 0; }
+    #throttlePanel {
+      top: auto; bottom: 8px; left: 6px; transform: none;
+      padding: 6px; gap: 6px; z-index: 30;
+    }
+    #throttleTrack { height: 110px; width: 22px; }
+    .flight-action-col { width: 102px; gap: 6px; }
+    #btnEngineToggle, #stageLaunchBtn { padding: 8px 6px; font-size: 11px; }
+    #flightControlsHint { display: none; }
+    #toastMsg { top: auto; bottom: 48vh; z-index: 60; }
+  }
 </style>
 <script type="importmap">
 {
@@ -350,7 +425,7 @@
   </div>
 
   <div id="flightControlsHint">
-    A/D: Pitch/Drive | Q/E: Roll | W/S: Throttle | F: Engines | B: Brakes | Space: Stage | G: Gear/Legs | P: Chute | O: Solar | M: Map | L/R-Drag: 3D Orbit | Shift+L / M-Drag: Pan
+    A/D: Pitch/Drive | Q/E: Roll | W/S: Throttle | F: Engines On/Off | B: Brakes | Space: Stage | G: Gear/Legs | P: Chute | O: Solar | M: Map | L/R-Drag: 3D Orbit | Shift+L / M-Drag: Pan
   </div>
 </div>
 
@@ -529,37 +604,37 @@ window.PARTS_CATALOG = {
   },
   eng_titan: {
     id: 'eng_titan', name: 'Titan Engine', cat: 'Engines',
-    w: 3, h: 2, mass: 4.8, thrust: 1100, isp: 275, fuelType: 'lf',
-    stageable: true, color: '#475569', desc: '1100 kN | Isp 275s'
+    w: 3, h: 2, mass: 4.8, thrust: 1100, ispSL: 280, ispVac: 310, isp: 295, fuelType: 'lf',
+    stageable: true, color: '#475569', desc: '1100 kN | Isp 280-310s'
   },
   eng_hawk: {
     id: 'eng_hawk', name: 'Hawk Engine', cat: 'Engines',
-    w: 2, h: 2, mass: 2.4, thrust: 480, isp: 285, fuelType: 'lf',
-    stageable: true, color: '#64748b', desc: '480 kN | Isp 285s'
+    w: 2, h: 2, mass: 2.4, thrust: 480, ispSL: 290, ispVac: 320, isp: 305, fuelType: 'lf',
+    stageable: true, color: '#64748b', desc: '480 kN | Isp 290-320s'
   },
   eng_valiant: {
     id: 'eng_valiant', name: 'Valiant Engine', cat: 'Engines',
-    w: 2, h: 2, mass: 1.4, thrust: 220, isp: 320, fuelType: 'lf',
-    stageable: true, color: '#334155', desc: '220 kN | Isp 320s'
+    w: 2, h: 2, mass: 1.4, thrust: 220, ispSL: 150, ispVac: 380, isp: 320, fuelType: 'lf',
+    stageable: true, color: '#334155', desc: '220 kN | Isp 150-380s'
   },
   eng_frontier: {
     id: 'eng_frontier', name: 'Frontier Engine', cat: 'Engines',
-    w: 2, h: 2, mass: 6.0, thrust: 981, isp: 290, fuelType: 'lf',
-    stageable: true, color: '#64748b', desc: '100t Thrust • 290s Isp (LH2)'
+    w: 2, h: 2, mass: 6.0, thrust: 981, ispSL: 275, ispVac: 305, isp: 290, fuelType: 'lf',
+    stageable: true, color: '#64748b', desc: '100t Thrust • 275-305s Isp'
   },
   eng_terrier: {
     id: 'eng_terrier', name: 'Terrier Engine', cat: 'Engines',
-    w: 2, h: 1, mass: 0.6, thrust: 85, isp: 350, fuelType: 'lf',
-    stageable: true, color: '#64748b', desc: '85 kN | Isp 350s'
+    w: 2, h: 1, mass: 0.6, thrust: 85, ispSL: 120, ispVac: 360, isp: 350, fuelType: 'lf',
+    stageable: true, color: '#64748b', desc: '85 kN | Isp 120-360s'
   },
   eng_kolibri: {
     id: 'eng_kolibri', name: 'Kolibri Engine', cat: 'Engines',
-    w: 1, h: 1, mass: 0.25, thrust: 32, isp: 340, fuelType: 'lf',
-    stageable: true, color: '#94a3b8', desc: '32 kN | Isp 340s'
+    w: 1, h: 1, mass: 0.25, thrust: 32, ispSL: 140, ispVac: 340, isp: 340, fuelType: 'lf',
+    stageable: true, color: '#94a3b8', desc: '32 kN | Isp 140-340s'
   },
   eng_ion: {
     id: 'eng_ion', name: 'Ion Engine', cat: 'Engines',
-    w: 1, h: 1, mass: 0.35, thrust: 12, isp: 1400, fuelType: 'lf', elecDraw: 14,
+    w: 1, h: 1, mass: 0.35, thrust: 12, ispSL: 1400, ispVac: 1400, isp: 1400, fuelType: 'lf', elecDraw: 14,
     stageable: true, color: '#38bdf8', desc: '12 kN | Isp 1400s + Elec'
   },
   wing_fin: {
