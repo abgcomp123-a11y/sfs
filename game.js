@@ -699,14 +699,21 @@
       : 'On Runway! Drive A/D, Ignite SPACE/F, B Brakes');
   }
 
-  function teleportShipToOrbit() {
-    if (!state.ship) return;
+  function teleportShipToOrbit(targetAlt) {
+    // Must run in flight mode — while still in VAB/BUILD there is no active
+    // physics ship, so transition first (same guard as the ORBIT TEST button).
+    if (state.mode !== 'FLIGHT') launchRocket();
+    if (state.mode !== 'FLIGHT' || !state.ship) return;
     const s = state.ship;
-    const body = BODY_MAP[s.soiId];
+    const body = BODY_MAP[s.soiId] || BODY_MAP['earth'];
+    // Default to a safe circularization altitude above atmosphere/terrain;
+    // an explicit targetAlt (e.g. 50000 for the 50 km test orbit) is honored
+    // as long as it clears the atmosphere.
     const minAlt = body.atmosphere ? body.atmosphere.height + 20000 : Math.max(25000, body.radius * 0.15);
-    const orbitAlt = isFinite(body.soi) ? Math.min(minAlt, body.soi * 0.45 - body.radius) : minAlt;
+    const orbitAlt = (isFinite(targetAlt) && targetAlt >= minAlt) ? targetAlt
+      : (isFinite(body.soi) ? Math.min(minAlt, body.soi * 0.45 - body.radius) : minAlt);
     const rOrbit = body.radius + Math.max(5000, orbitAlt);
-    const vOrb = Math.sqrt(body.mu / rOrbit);
+    const vOrb = Math.sqrt(body.mu / rOrbit);   // exact circular tangent velocity
     const ang = Math.hypot(s.rx, s.ry) > 1 ? Math.atan2(s.ry, s.rx) : Math.PI / 2;
 
     s.rx = Math.cos(ang) * rOrbit;
@@ -722,7 +729,8 @@
     s.rotY3d = 0;
     s.pitchVel3d = 0;
     s.yawVel3d = 0;
-    s.landed = false;
+    s.landed = false;      // clear launchpad settle / landed clamp
+    s.onRails = false;     // force free patched-conic integration (no stale rails state)
     s.heatFlux = 0;
     s.parts.forEach(p => {
       p.temp = 300;
@@ -732,13 +740,22 @@
     });
 
     state.enginesMaster = false;
+    state.warpIdx = 0;
     state.warpTargetTime = null;
     state.warpToWindow = false;
     state.particles = [];
     audio.setThrust(0);
     setWarp(0);
     syncThrottleUI();
+    state.shipDirty = true;  // recompute orbital elements / vessel meshes next frame
+    updateTelemetry();       // immediate orbital readout refresh
     pushSnapshot();
+    if (camera && controls) {  // refocus camera on the ship
+      controls.target.set(0, 0, 0);
+      camera.position.set(0, 6, 34);
+      camera.lookAt(controls.target);
+      controls.update();
+    }
     const altKm = ((rOrbit - body.radius) / 1000).toFixed(1);
     toast(`Orbit Test: ${body.name} ${altKm} km (${Math.round(vOrb)} m/s)`);
   }
